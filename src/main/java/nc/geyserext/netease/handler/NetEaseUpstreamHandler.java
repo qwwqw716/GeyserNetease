@@ -79,10 +79,48 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
      * Geyser's "26.50+ only" feature checks off). Override with -DGeyserNetease.SpoofedProtocol=&lt;protocol&gt;.
      */
     static int spoofedProtocolVersion() {
-        int oldest = GameProtocol.SUPPORTED_BEDROCK_PROTOCOLS.getInt(0);
+        java.util.List<Integer> supported = supportedBedrockProtocols();
         Integer forced = Integer.getInteger("GeyserNetease.SpoofedProtocol");
-        if (forced != null && GameProtocol.SUPPORTED_BEDROCK_PROTOCOLS.contains(forced.intValue())) return forced;
-        return oldest;
+        if (forced != null && (supported.isEmpty() || supported.contains(forced))) return forced;
+        if (supported.isEmpty()) return GameProtocol.DEFAULT_BEDROCK_PROTOCOL;
+        return java.util.Collections.min(supported);
+    }
+
+    private static volatile java.util.List<Integer> SUPPORTED_CACHE;
+
+    /**
+     * Reads Geyser's supported Bedrock protocol list by reflection. The field's type changes between Geyser
+     * builds (IntList, List&lt;Integer&gt;, List&lt;BedrockCodec&gt;, int[], SUPPORTED_BEDROCK_CODECS ...), and a
+     * direct reference fails with NoSuchFieldError on builds other than the one we compiled against.
+     */
+    static java.util.List<Integer> supportedBedrockProtocols() {
+        java.util.List<Integer> cached = SUPPORTED_CACHE;
+        if (cached != null) return cached;
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        for (String name : new String[]{"SUPPORTED_BEDROCK_PROTOCOLS", "SUPPORTED_BEDROCK_CODECS"}) {
+            try {
+                java.lang.reflect.Field f = GameProtocol.class.getDeclaredField(name);
+                f.setAccessible(true);
+                Object v = f.get(null);
+                if (v instanceof int[] arr) { for (int i : arr) out.add(i); }
+                else if (v instanceof Iterable<?> it) {
+                    for (Object o : it) {
+                        if (o instanceof Number n) out.add(n.intValue());
+                        else if (o instanceof BedrockCodec c) out.add(c.getProtocolVersion());
+                        else if (o != null) {
+                            try { out.add(((Number) o.getClass().getMethod("getProtocolVersion").invoke(o)).intValue()); }
+                            catch (Throwable ignored) {}
+                        }
+                    }
+                }
+                if (!out.isEmpty()) break;
+            } catch (Throwable ignored) {}
+        }
+        if (out.isEmpty()) {
+            NeteaseExtension.LOG.warning("[GeyserNetease] 读不到 Geyser 支持的协议列表，改用默认协议 " + GameProtocol.DEFAULT_BEDROCK_PROTOCOL);
+        }
+        SUPPORTED_CACHE = java.util.Collections.unmodifiableList(out);
+        return SUPPORTED_CACHE;
     }
 
     private NeteaseSession neteaseSession;

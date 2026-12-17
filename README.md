@@ -10,12 +10,42 @@
 - ✅ 国际版基岩版玩家
 - ✅ **网易版基岩版玩家**（本扩展）
 
-> 作者：EiluDick / ZDarkZ · 本仓库额外做了 **Geyser 2.9.4 / 协议 860 适配** 与 **Java 握手 hostname 修复**（见「已知问题」）
+> 作者：EiluDick / ZDarkZ · 本分支（`geyser-2.12.1`）把扩展移植到 **Geyser 2.12.1**（build #1325），并新增 **网易 1.21.130 / 协议 898** codec
 >
-> 📌 **本仓库目前只维护并发布 Geyser 2.9.4 兼容版本**（`extension.yml` 的 `api: 2.9.4`，可在 Geyser 2.9.4 ~ 2.10.1 上加载）。
-> 之前基于 Geyser 2.11.3 的源码保留在 [`2.11.3`](../../tree/2.11.3) 分支，不再发布新构建。
+> 📌 **本分支面向 Geyser 2.12.1**（`extension.yml` 的 `api: 2.12.1`，同一 jar 也可在之后的 2.12.x 上加载）。
+> 旧的 Geyser 2.9.4 版本在 `main` 分支，Geyser 2.11.3 版本在 [`2.11.3`](../../tree/2.11.3) 分支。
+>
+> 🔒 **已彻底移除远程调试日志上传（ZLog）**：不再连接 `log.4f4t.top` / `cdn.redstone.xin`，不再内置上传 API Key，
+> 不再依赖 bouncycastle。日志只写本地。
 
----
+### Geyser 2.12.x 的重要变化：扩展自带独立的 RakNet 端口
+
+从 Geyser 2.12.1（build 1280 起）开始，Geyser **不再有“只开 RakNet”的模式**：`bedrock.transport`
+只有 `nethernet`（默认，WebRTC）和 `both`（同时在另一个 UDP 端口开 RakNet v11）两种。
+而网易客户端仍基于 Bedrock 1.21.x，走 **RakNet 协议 8**，Geyser 自己的 RakNet 监听只接受 v11（实测对 v8 回复 `0x19 incompatible`）。
+
+因此本扩展**不再重绑 Geyser 的监听**，而是自己开一个独立的 RakNet 监听（默认 **UDP 19133**，配置项 `netease-port`），
+无论 Geyser 用 `nethernet` 还是 `both` 都能工作：
+
+- 网易客户端连 **`你的地址:19133`**（防火墙 / 端口映射要放行这个 UDP 端口）
+- 国际版玩家照常连 Geyser 自己的端口（NetherNet；或 `both` 时的 RakNet 端口）
+- `only-netease-clients: false`（默认）时，19133 也接受 RakNet v11 的国际版客户端，交给 Geyser 原生登录流程处理
+- `netease-port` 不能和 Geyser 的 `bedrock.port` / RakNet 端口 / `webrtc-port` 相同
+
+### 支持的网易客户端协议
+
+| NetEase codec | 对应 Bedrock | 说明 |
+|---|---|---|
+| v630 | 1.20.50 | 保留 |
+| v686 | 1.21.2 | 保留 |
+| v766 | 1.21.50 | 保留 |
+| v819 | 1.21.93 | 保留 |
+| v860 | 1.21.124 | 保留 |
+| **v898** | **1.21.130** | **新增**：2026 年 12 月网易手游 3.10.x / 基岩互通版 3.10.x 基于 1.21.130 |
+
+Geyser 2.12.x 自己只支持 Bedrock 26.40+（协议 2168+），没有 1.21.x 的方块 / 物品映射。网易会话的线路编码仍用对应的网易 codec，
+但 Geyser 内部的注册表（方块调色板、物品、标签）映射到 **Geyser 支持的最旧版本**（2.12.1 上为 26.40 / 协议 2168，内容最接近 1.21.x），
+方块用状态哈希下发。可用 `-DGeyserNetease.SpoofedProtocol=<协议号>` 改成别的 Geyser 支持版本。
 
 ## 为什么需要它
 
@@ -23,7 +53,7 @@
 
 | 差异 | 扩展的处理 |
 |---|---|
-| RakNet 协议版本不同（网易 = **8**） | 重绑 Geyser 的 RakNet 监听（`ServerRestartUtil` + `NeteaseServerInitializer`），识别 `rakVer=8` 走网易链路 |
+| RakNet 协议版本不同（网易 = **8**） | 扩展自带独立 RakNet 监听（`NeteaseRakListener` + `NeteaseServerInitializer`，默认 UDP 19133），识别 `rakVer=8` 走网易链路 |
 | 协议版本自定义（630 / 686 / 766 / 819 / 860 …） | 自带 `NeteaseCodecRegistry`，按客户端上报的协议版本选择 codec |
 | **不做 Bedrock 层加密** | 网易局域网数据通道本身由 DTLS 加密，客户端收到 `ServerToClientHandshake` 会静默忽略，因此跳过握手直接进入资源包阶段 |
 | 方块哈希与官方不同 | `SpoofedUpstream` 重写方块运行时 ID、StartGame 调色板、`ConfirmSkin` |
@@ -33,7 +63,7 @@
 
 ## 前置要求
 
-1. 已安装 **Geyser**（本扩展不能单独运行），扩展 API **2.9.4**；本仓库构建目标为 **Geyser core 2.9.5-SNAPSHOT**（bedrock-codec 3.0.0.Beta12），实测运行于 **Geyser 2.9.4 / 2.10.1**
+1. 已安装 **Geyser 2.12.1+**（本扩展不能单独运行），扩展 API **2.12.1**；构建目标为 **Geyser core 2.12.1-SNAPSHOT build #1325**（bedrock-codec 3.0.0.Beta15-20261026.210753-2，netty-transport-raknet 2.0.0.CR6-20261203.181844-28），需要 **Java 21**
 2. **Java 17**（扩展本身按 Java 17 编译，运行 Geyser 用的 JDK 17/21 都可以）
 3. 平台：Geyser 各平台均可（Standalone / Velocity / BungeeCord / Spigot / Fabric / NeoForge）
 
@@ -47,12 +77,12 @@
 
 | 项 | 值 |
 |---|---|
-| 文件大小 | 11,517,479 字节（11,247 KB） |
-| 构建时间 | 2026-10-25 08:40:36 |
-| SHA256 | `CFA0D064E98C4953F762530634C321E0E16B69BA53F53AD1D0000A9B77DDA992` |
-| 适配 Geyser | 2.9.4（实测 2.9.4 / 2.10.1-b1174） |
-| 扩展版本 | 1.4.1 |
-| 包含修复 | 皮肤确认超时、`geyser:xxx` 提示、畸形包加固 |
+| 文件大小 | 3,126,537 字节（3,053 KB） |
+| 构建时间 | 2026-12-17（Geyser 2.12.1 移植） |
+| SHA256 | `04782d5112639970d7365cb94e56b3200abcf0cf36db5e2feeb484338eb01e79` |
+| 适配 Geyser | 2.12.1（构建与冒烟测试：Geyser Standalone 2.12.1 build #1325） |
+| 扩展版本 | 2.0.0 |
+| 包含修复 | 皮肤确认超时、`geyser:xxx` 提示、畸形包加固、独立网易 RakNet 端口、v898 codec、移除 ZLog |
 
 `extension.yml` 元信息：
 
@@ -60,8 +90,8 @@
 id: geyser-netease
 name: GeyserNetEase
 main: nc.geyserext.netease.NeteaseExtension
-api: 2.9.4
-version: 1.4.0
+api: 2.12.1
+version: 2.0.0
 ```
 
 > 该 jar 与源码一一对应：构建后 `dist/` 与 `build/libs/` 的文件哈希一致，
@@ -110,7 +140,7 @@ cp build/libs/GeyserNeteaseExtension.jar dist/GeyserNeteaseExtension.jar
 3. 重启服务器，日志出现下面两行即加载成功：
 
    ```
-   [geyser-netease] NetEase Extension starting... [build geyser2.9.4-...]
+   [geyser-netease] NetEase Extension starting... 
    [geyser-netease] NetEase Extension initialized — RakNet v8 clients supported.
    ```
 
@@ -127,6 +157,11 @@ disconnect-message: "This server only accepts NetEase clients."
 
 # 详细日志（网易认证与包处理），排查连接问题时打开
 debug-mode: false
+
+# 扩展自带的网易 RakNet 监听（RakNet v8），见上文「Geyser 2.12.x 的重要变化」
+# 也可用 -DGeyserNetease.Port=<端口> 覆盖
+netease-address: "0.0.0.0"
+netease-port: 19133
 ```
 
 ### 可选 JVM 参数
@@ -193,13 +228,14 @@ return combined.substring(0, index);               // → ""
 
 ### 3. 国际版玩家进不来
 
-检查 `only-netease-clients` 是否为 `true`。
+检查 `only-netease-clients` 是否为 `true`。国际版玩家应连 Geyser 自己的端口（NetherNet），而不是 `netease-port`。
 
 ### 4. 扩展没有加载
 
 - 确认 jar 放在**扩展目录**而不是 `plugins/` 根目录（放错会报 `Did not find a valid velocity-plugin.json`）
 - 确认文件名是 `GeyserNeteaseExtension.jar`
-- 确认 Geyser 版本满足扩展 API 要求（`api: 2.9.4`；本版本针对 Geyser 2.9.4 ~ 2.10.1 构建）
+- 确认 Geyser 版本满足扩展 API 要求（`api: 2.12.1`；本版本针对 Geyser 2.12.1 build #1325 构建，需要 Java 21）
+- 日志里应出现 `NetEase RakNet listener started on UDP 0.0.0.0:19133`；若提示端口占用，换一个 `netease-port`
 
 ---
 
@@ -210,7 +246,8 @@ GeyserNetease/
 ├── src/main/java/nc/geyserext/netease/
 │   ├── NeteaseExtension.java                       扩展入口
 │   ├── initializer/NeteaseServerInitializer.java   网易链路 pipeline（codec v3 + 不压缩）
-│   ├── util/ServerRestartUtil.java                 重绑 Geyser 的 RakNet 监听
+│   ├── util/NeteaseRakListener.java                扩展自带的网易 RakNet 监听（默认 UDP 19133）
+│   ├── util/HashAwareBlockRegistry.java            让 codec 认识哈希后的方块 ID（改编自 Celraw/GeyserNetease）
 │   ├── util/protocol/NeteaseCodecRegistry.java     网易各协议版本 codec
 │   ├── handler/NetEaseUpstreamHandler.java         网易登录流程（跳过加密 / 修 ServerAddress / 嗅探）
 │   ├── session/SpoofedUpstream.java                方块哈希与 StartGame 伪装
@@ -218,7 +255,7 @@ GeyserNetease/
 ├── src/main/resources/{extension.yml,config.yml}
 ├── dist/
 │   └── GeyserNeteaseExtension.jar                  ★ 随源码提交的构建产物，可直接安装
-│                                                     SHA256 `3388f14b508d6c5e0dea5021ceb27647dded65b7b48a1531c78a3a51216dbdf9`
+│                                                     SHA256 `04782d5112639970d7365cb94e56b3200abcf0cf36db5e2feeb484338eb01e79`
 ├── index.html / CNAME                              项目主页（GitHub Pages）
 ├── .gitignore / .gitattributes                     构建产物与换行符规则
 └── build.gradle.kts / settings.gradle.kts / gradlew*
@@ -250,3 +287,9 @@ A：见「已知问题 1」——不修就会在 `Geyser → 代理` 这一跳�
 ## 许可
 
 MIT（见 [LICENSE](LICENSE)）。作者：EiluDick / ZDarkZ。
+
+## 致谢（Geyser 2.12 移植）
+
+- 上游：[LoHJG/GeyserNetease](https://github.com/LoHJG/GeyserNetease)、[DHY0627/GeyserNetease](https://github.com/DHY0627/GeyserNetease)（含 `2.11.3` 分支的早期移植）
+- [Celraw/GeyserNetease](https://github.com/Celraw/GeyserNetease) `geyser-2.12-compat`：Geyser 2.12 包结构变化、`HashAwareBlockRegistry`（哈希方块 ID 的 codec 注册表）
+- [Ray20123315/GeyserNetease](https://github.com/Ray20123315/GeyserNetease) `port/geyser-2.12.1`：Geyser 2.12.1 依赖版本与 `GameProtocol` 包路径

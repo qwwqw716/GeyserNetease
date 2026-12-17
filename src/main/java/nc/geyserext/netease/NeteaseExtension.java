@@ -9,12 +9,13 @@ import nc.geyserext.netease.config.*;
 import nc.geyserext.netease.util.*;
 import org.geysermc.event.subscribe.Subscribe;
 import org.geysermc.geyser.api.event.lifecycle.GeyserPostInitializeEvent;
+import org.geysermc.geyser.api.event.lifecycle.GeyserShutdownEvent;
 import org.geysermc.geyser.api.extension.*;
 
 public class NeteaseExtension implements Extension {
 
     /** 构建标识：用于在服务器日志中确认运行的是哪个版本。 */
-    public static final String BUILD_TAG = "geyser2.9.4-zlog-20261025";
+    public static final String BUILD_TAG = "geyser2.12.1-b1325-20261217";
 
     /** 诊断日志开关：-DGeyserNetease.Debug=true 打开（默认关闭）。 */
     public static final boolean DEBUG =
@@ -41,10 +42,18 @@ public class NeteaseExtension implements Extension {
 
         CONFIG = NeteaseConfigLoader.load(this, NeteaseExtension.class);
 
+        if (CONFIG == null) {
+            LOG.error("NetEase Extension: config.yml could not be loaded; not starting the NetEase listener.");
+            return;
+        }
         try {
-            ServerRestartUtil.restart(CONFIG.onlyNeteaseClients());
+            NeteaseRakListener.start(CONFIG);
             LOG.info("NetEase Extension initialized — RakNet v8 clients supported.");
-        } catch (Exception e) { LOG.error("Init failed", e); }
+        } catch (Throwable e) { LOG.error("Init failed", e); }
+    }
 
+    @Subscribe
+    public void onShutdown(GeyserShutdownEvent event) {
+        NeteaseRakListener.stop();
     }
 }

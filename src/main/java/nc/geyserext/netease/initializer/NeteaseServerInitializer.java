@@ -5,72 +5,91 @@
 
 package nc.geyserext.netease.initializer;
 
+import io.netty.channel.Channel;
 import nc.geyserext.netease.NeteaseExtension;
 import nc.geyserext.netease.handler.NetEaseUpstreamHandler;
-import nc.geyserext.netease.handler.UpstreamHandlerBase;
-import io.netty.channel.*;
-import io.netty.util.concurrent.DefaultThreadFactory;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
-import org.cloudburstmc.protocol.bedrock.*;
-import org.cloudburstmc.protocol.bedrock.netty.codec.compression.*;
-import org.cloudburstmc.protocol.bedrock.netty.codec.packet.*;
-import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockServerInitializer;
-import org.geysermc.geyser.*;
-import org.geysermc.geyser.network.*;
+import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
+import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
+import org.cloudburstmc.protocol.bedrock.netty.codec.compression.NoopCompression;
+import org.cloudburstmc.protocol.bedrock.netty.codec.compression.SimpleCompressionStrategy;
+import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
+import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec_v3;
+import org.geysermc.geyser.GeyserImpl;
+import org.geysermc.geyser.network.bedrock.InvalidPacketHandler;
+import org.geysermc.geyser.network.bedrock.raknet.RakServerInitializer;
 import org.geysermc.geyser.session.GeyserSession;
 
-public class NeteaseServerInitializer extends BedrockServerInitializer {
-    private static final int NETEASE_RAKNET = 8;
+/**
+ * Pipeline initializer for the replacement RakNet listener.
+ *
+ * <p>Geyser 2.12 split the login flow into {@code LoginPacketHandler} and {@code UpstreamPacketHandler}
+ * and moved the listener initializer to {@link RakServerInitializer}. Vanilla (RakNet v11) clients
+ * are handed straight to Geyser's own pipeline via {@code super.initSession}; only NetEase
+ * (RakNet v8) connections get the NetEase compression/packet framing and handler.</p>
+ */
+public class NeteaseServerInitializer extends RakServerInitializer {
+    public static final int NETEASE_RAKNET = 8;
     private final GeyserImpl geyser;
-    private final boolean rakCookie;
     private final boolean onlyNeteaseClients;
-    private final DefaultEventLoopGroup elg = new DefaultEventLoopGroup(0, new DefaultThreadFactory("Geyser player thread"));
 
     public NeteaseServerInitializer(GeyserImpl geyser, boolean rakCookie, boolean onlyNeteaseClients) {
-        this.geyser = geyser; this.rakCookie = rakCookie; this.onlyNeteaseClients = onlyNeteaseClients;
+        super(geyser, rakCookie);
+        this.geyser = geyser;
+        this.onlyNeteaseClients = onlyNeteaseClients;
     }
-    public DefaultEventLoopGroup eventLoopGroup() { return elg; }
+
+    private static boolean isNetEase(Channel c) {
+        Integer v = c.config().getOption(RakChannelOption.RAK_PROTOCOL_VERSION);
+        return v != null && v == NETEASE_RAKNET;
+    }
 
     @Override
     protected void preInitChannel(Channel c) throws Exception {
-        if (!rakCookie) c.setOption(RakChannelOption.RAK_PROTOCOL_VERSION, 11);
         super.preInitChannel(c);
-        int rakVer = c.config().getOption(RakChannelOption.RAK_PROTOCOL_VERSION);
-        if (rakVer == NETEASE_RAKNET) c.pipeline().replace(CompressionCodec.NAME, CompressionCodec.NAME, new CompressionCodec(new SimpleCompressionStrategy(new NoopCompression()), false));
+        // NetEase clients do not compress until NetworkSettings is negotiated.
+        if (isNetEase(c)) {
+            c.pipeline().replace(CompressionCodec.NAME, CompressionCodec.NAME,
+                new CompressionCodec(new SimpleCompressionStrategy(new NoopCompression()), false));
+        }
     }
 
     @Override
     protected void initPacketCodec(Channel c) throws Exception {
-        int rakVer = c.config().getOption(RakChannelOption.RAK_PROTOCOL_VERSION);
-        if (rakVer == NETEASE_RAKNET) { c.pipeline().addLast(BedrockPacketCodec.NAME, new BedrockPacketCodec_v3()); return; }
+        // NetEase sends the merged (v3) packet header on RakNet v8, where vanilla would use the split format.
+        if (isNetEase(c)) {
+            c.pipeline().addLast(BedrockPacketCodec.NAME, new BedrockPacketCodec_v3());
+            return;
+        }
         super.initPacketCodec(c);
     }
 
     @Override
     public void initSession(@NonNull BedrockServerSession srv) {
+        if (!isNetEase(srv.getPeer().getChannel())) {
+            if (onlyNeteaseClients) {
+                srv.disconnect(NeteaseExtension.CONFIG != null ? NeteaseExtension.CONFIG.disconnectMessage()
+                    : "This server only accepts NetEase clients.");
+                return;
+            }
+            // Vanilla Bedrock client: Geyser's own LoginPacketHandler pipeline, unchanged.
+            super.initSession(srv);
+            return;
+        }
         try {
-            srv.setLogging(geyser.config().debugMode());
-            GeyserSession session = new GeyserSession(geyser, srv, elg.next());
+            srv.setLogging(geyser.config().debugMode()
+                || (NeteaseExtension.CONFIG != null && NeteaseExtension.CONFIG.debugMode()));
+            GeyserSession session = new GeyserSession(geyser, srv, getEventLoopGroup().next());
             if (!srv.isSubClient()) {
-                Channel c = srv.getPeer().getChannel();
-                try {
-                    c.pipeline().addAfter(BedrockPacketCodec.NAME, InvalidPacketHandler.NAME, new InvalidPacketHandler(session));
-                } catch (Exception ignored) {}
+                InvalidPacketHandler handler = srv.getPeer().getChannel().pipeline().get(InvalidPacketHandler.class);
+                if (handler != null) handler.setSession(session);
             }
-            int rakVer = srv.getPeer().getChannel().config().getOption(RakChannelOption.RAK_PROTOCOL_VERSION);
-            if (rakVer == NETEASE_RAKNET) {
-                srv.setPacketHandler(new NetEaseUpstreamHandler(geyser, session));
-            } else {
-                if (onlyNeteaseClients) {
-                    session.disconnect(NeteaseExtension.CONFIG.disconnectMessage());
-                    return;
-                }
-                srv.setPacketHandler(new UpstreamHandlerBase(geyser, session));
-            }
-        } catch (Throwable e) { geyser.getLogger().error("Error initializing player!", e); srv.disconnect(e.getMessage()); }
+            NeteaseExtension.debug("[GeyserNetease] New NetEase session (raknet v8)");
+            srv.setPacketHandler(new NetEaseUpstreamHandler(geyser, session));
+        } catch (Throwable e) {
+            geyser.getLogger().error("Error initializing NetEase player!", e);
+            srv.disconnect(e.getMessage());
+        }
     }
-
-    @Override
-    protected BedrockPeer createPeer(Channel c) { return new GeyserBedrockPeer(c, this::createSession); }
 }

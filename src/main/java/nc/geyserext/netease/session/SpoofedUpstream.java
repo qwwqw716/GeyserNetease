@@ -36,20 +36,37 @@ public class SpoofedUpstream extends UpstreamSession {
     private final boolean[] hValid;
     private final boolean hashing;
     private final long neteaseUid;
+    /** The Geyser protocol version whose registries this NetEase session uses (see NetEaseUpstreamHandler#spoofedProtocolVersion). */
+    private final int spoofedProtocol;
+    /**
+     * Resolves hashed block network IDs. Geyser's startGame() installs the (index-based) BlockMappings into the
+     * codec helper right before StartGame; with hashed IDs the codec then rejects blocks as "not registered".
+     * Re-installed when StartGame goes out (idea from Celraw/GeyserNetease geyser-2.12-compat).
+     */
+    private final org.cloudburstmc.protocol.common.DefinitionRegistry<BlockDefinition> hashAwareBlocks;
     private boolean skinConfirmed;
     /** 已经警告过的“当前 codec 不认识的包类型”，避免同类包把日志刷爆。 */
     private final Set<Class<?>> unknownPacketWarned = new HashSet<>();
 
     public SpoofedUpstream(UpstreamSession real, BedrockServerSession s,
-            int[] rt, boolean[] hv, boolean hashing, long neteaseUid) {
+            int[] rt, boolean[] hv, boolean hashing, long neteaseUid, int spoofedProtocol,
+            org.cloudburstmc.protocol.common.DefinitionRegistry<BlockDefinition> hashAwareBlocks) {
         super(s);
         this.real = real;
         this.rtToHash = rt;
         this.hValid = hv;
         this.hashing = hashing;
         this.neteaseUid = neteaseUid;
+        this.spoofedProtocol = spoofedProtocol;
+        this.hashAwareBlocks = hashAwareBlocks;
     }
 
+    /**
+     * Geyser uses this both for feature gates and for {@code Registries.X.forVersion(...)} lookups, which throw
+     * for the real NetEase protocol (older than any Geyser 2.12 palette). The wire codec is still the
+     * NetEase one ({@link #getSession()}{@code .getCodec()}); packets it cannot encode are skipped below.
+     */
+    @Override public int getProtocolVersion() { return spoofedProtocol; }
     @Override public void disconnect(String r) { real.disconnect(r); }
     @Override public BedrockServerSession getSession() { return real.getSession(); }
     @Override public boolean isClosed() { return real.isClosed(); }
@@ -114,7 +131,13 @@ public class SpoofedUpstream extends UpstreamSession {
     private BedrockPacket rewrite(BedrockPacket p) {
         if (!hashing) return p;
         if (p instanceof UpdateBlockPacket ub) ub.setDefinition(wrapDef(ub.getDefinition()));
-        else if (p instanceof StartGamePacket sg) rewriteStartGame(sg);
+        else if (p instanceof StartGamePacket sg) {
+            rewriteStartGame(sg);
+            if (hashAwareBlocks != null) {
+                try { real.getCodecHelper().setBlockDefinitions(hashAwareBlocks); }
+                catch (Throwable t) { NeteaseExtension.LOG.error("[netease] installing hash-aware block registry failed: " + t); }
+            }
+        }
         return p;
     }
 

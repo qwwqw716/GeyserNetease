@@ -23,7 +23,7 @@ import org.cloudburstmc.protocol.common.PacketSignal;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.api.event.bedrock.SessionInitializeEvent;
 import org.geysermc.geyser.event.type.SessionLoadResourcePacksEventImpl;
-import org.geysermc.geyser.network.GameProtocol;
+import org.geysermc.geyser.network.bedrock.GameProtocol;
 import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.session.GeyserSession;
@@ -69,6 +69,20 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         } catch (Throwable e) {
             NeteaseExtension.LOG.error("[GeyserNetease] 修正 ServerAddress 失败: " + e);
         }
+    }
+
+    /**
+     * Geyser 2.12.x only ships registries (block palette, items, tags) for Bedrock 26.40+ (protocol 2168+),
+     * while NetEase clients are on Bedrock 1.21.x (protocol 630..898). Geyser's {@code VersionedRegistry.forVersion}
+     * throws for anything older than its oldest palette, so the NetEase session is mapped onto one Geyser
+     * protocol version: by default the OLDEST one Geyser supports (closest in content to 1.21.x, and keeps
+     * Geyser's "26.50+ only" feature checks off). Override with -DGeyserNetease.SpoofedProtocol=&lt;protocol&gt;.
+     */
+    static int spoofedProtocolVersion() {
+        int oldest = GameProtocol.SUPPORTED_BEDROCK_PROTOCOLS.getInt(0);
+        Integer forced = Integer.getInteger("GeyserNetease.SpoofedProtocol");
+        if (forced != null && GameProtocol.SUPPORTED_BEDROCK_PROTOCOLS.contains(forced.intValue())) return forced;
+        return oldest;
     }
 
     private NeteaseSession neteaseSession;
@@ -147,7 +161,8 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             }
         } catch (Exception e) { session.disconnect("disconnectionScreen.internalError.cantConnect"); NeteaseExtension.LOG.error("NetEase auth failed", e); return PacketSignal.HANDLED; }
 
-        int spoofedVersion = GameProtocol.DEFAULT_BEDROCK_PROTOCOL;
+        int spoofedVersion = spoofedProtocolVersion();
+        NeteaseExtension.debug("[GeyserNetease] NetEase protocol v" + neteaseSession.codec().getProtocolVersion() + " -> Geyser registries v" + spoofedVersion);
         var shared = BlockRegistries.BLOCKS.forVersion(spoofedVersion);
         var blockMappings = shared;
         try { blockMappings = nc.geyserext.netease.session.SpoofedUpstream.cloneBlockMappings(shared); }
@@ -163,6 +178,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         for (int i = 0; blockMappings.getDefinition(i) != null; i++) maxId = i;
         int[] rtToHash = new int[maxId + 1];
         boolean[] hValid = new boolean[maxId + 1];
+        java.util.Map<Integer, org.geysermc.geyser.registry.type.GeyserBedrockBlock> byHash = new java.util.HashMap<>();
         try {
             for (int i = 0; i <= maxId; i++) {
                 var block = blockMappings.getDefinition(i);
@@ -171,6 +187,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                     if (gb.getState() != null) {
                         rtToHash[i] = nc.geyserext.netease.util.BlockHashUtils.fnv1a32Nbt(gb.getState());
                         hValid[i] = true;
+                        byHash.put(rtToHash[i], gb);
                     }
                 }
             }
@@ -181,7 +198,8 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
 
         try {
             var spoofed = new nc.geyserext.netease.session.SpoofedUpstream(
-                session.getUpstream(), session.getUpstream().getSession(), rtToHash, hValid, patched, neteaseSession.uid());
+                session.getUpstream(), session.getUpstream().getSession(), rtToHash, hValid, patched, neteaseSession.uid(), spoofedVersion,
+                patched ? new nc.geyserext.netease.util.HashAwareBlockRegistry(byHash, blockMappings) : null);
             java.lang.reflect.Field upF = org.geysermc.geyser.session.GeyserSession.class.getDeclaredField("upstream");
             upF.setAccessible(true); upF.set(session, spoofed);
         } catch (Exception e) { NeteaseExtension.LOG.error("SpoofedUpstream inject failed: " + e.getMessage()); }

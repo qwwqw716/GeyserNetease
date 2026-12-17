@@ -9,6 +9,8 @@ import org.cloudburstmc.protocol.common.PacketSignal;
  */
 @NetEaseOnly
 public class NetEaseJsonPacket implements BedrockPacket {
+    /** NetEase-only packet type (Geyser\'s bedrock-codec has no constant for it; BedrockPacketType has a public constructor). */
+    public static final BedrockPacketType PACKET_TYPE = new BedrockPacketType("NET_EASE_JSON");
     private String json;
 
     public String getJson() { return json; }
@@ -21,7 +23,7 @@ public class NetEaseJsonPacket implements BedrockPacket {
 
     @Override
     public BedrockPacketType getPacketType() {
-        return BedrockPacketType.NET_EASE_JSON;
+        return PACKET_TYPE;
     }
 
     @Override

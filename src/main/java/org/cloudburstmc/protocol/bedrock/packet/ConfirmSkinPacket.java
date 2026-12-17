@@ -13,6 +13,8 @@ import java.util.UUID;
  */
 @NetEaseOnly
 public class ConfirmSkinPacket implements BedrockPacket {
+    /** NetEase-only packet type (Geyser\'s bedrock-codec has no constant for it; BedrockPacketType has a public constructor). */
+    public static final BedrockPacketType PACKET_TYPE = new BedrockPacketType("CONFIRM_SKIN");
     private List<SkinEntry> entries = new ArrayList<>();
 
     public List<SkinEntry> getEntries() { return entries; }
@@ -25,7 +27,7 @@ public class ConfirmSkinPacket implements BedrockPacket {
 
     @Override
     public BedrockPacketType getPacketType() {
-        return BedrockPacketType.CONFIRM_SKIN;
+        return PACKET_TYPE;
     }
 
     @Override

@@ -9,6 +9,8 @@ import org.cloudburstmc.protocol.common.PacketSignal;
  */
 @NetEaseOnly
 public class PyRpcPacket implements BedrockPacket {
+    /** NetEase-only packet type (Geyser\'s bedrock-codec has no constant for it; BedrockPacketType has a public constructor). */
+    public static final BedrockPacketType PACKET_TYPE = new BedrockPacketType("PY_RPC");
     private byte[] data;
     private long msgId;
 
@@ -24,7 +26,7 @@ public class PyRpcPacket implements BedrockPacket {
 
     @Override
     public BedrockPacketType getPacketType() {
-        return BedrockPacketType.PY_RPC;
+        return PACKET_TYPE;
     }
 
     @Override

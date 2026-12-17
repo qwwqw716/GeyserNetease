@@ -9,6 +9,8 @@ import org.cloudburstmc.protocol.common.PacketSignal;
  */
 @NetEaseOnly
 public class StoreBuySuccessPacket implements BedrockPacket {
+    /** NetEase-only packet type (Geyser\'s bedrock-codec has no constant for it; BedrockPacketType has a public constructor). */
+    public static final BedrockPacketType PACKET_TYPE = new BedrockPacketType("STORE_BUY_SUCCESS");
 
     @Override
     public PacketSignal handle(BedrockPacketHandler handler) {
@@ -17,7 +19,7 @@ public class StoreBuySuccessPacket implements BedrockPacket {
 
     @Override
     public BedrockPacketType getPacketType() {
-        return BedrockPacketType.STORE_BUY_SUCCESS;
+        return PACKET_TYPE;
     }
 
     @Override

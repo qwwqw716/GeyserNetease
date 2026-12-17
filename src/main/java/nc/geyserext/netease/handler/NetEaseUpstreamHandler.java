@@ -438,13 +438,28 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
     @Override
     protected void onLastPackChunkSent() {
         if (neteaseSession == null || !forceStarted) return;
-        NeteaseExtension.LOG.info("[GeyserNetease] 资源包已全部发完，3 秒内客户端没回应就主动发资源包栈");
+        long total = 0;
+        try {
+            for (var h : this.resourcePackLoadEvent.getPacks().values()) {
+                var pt = patchedPack(h.uuid());
+                total += pt != null ? pt.data().length : h.codec().size();
+            }
+        } catch (Throwable ignored) {}
+        // the client may still be receiving/importing the packs (NetEase relays through its room servers);
+        // a stack that arrives too early makes it fail with "资源包加载失败"
+        long delayMs = Long.getLong("GeyserNetease.PackStackDelayMs", -1L);
+        if (delayMs < 0) {
+            long kbps = Math.max(16L, Long.getLong("GeyserNetease.PackStackKBps", 256L));
+            delayMs = 3000L + total / kbps; // bytes / (KB/s) ~= ms
+            delayMs = Math.min(delayMs, Long.getLong("GeyserNetease.PackStackMaxMs", 45000L));
+        }
+        NeteaseExtension.LOG.info("[GeyserNetease] 资源包已全部发完（共 " + total + " 字节），" + (delayMs / 1000.0) + " 秒内客户端没回应就主动发资源包栈");
         session.scheduleInEventLoop(() -> {
             if (!stackSent && !session.isClosed()) {
                 NeteaseExtension.LOG.info("[GeyserNetease] 客户端未回 HAVE_ALL_PACKS，主动发资源包栈");
                 sendPackStack();
             }
-        }, 3, java.util.concurrent.TimeUnit.SECONDS);
+        }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     private synchronized void sendPackStack() {

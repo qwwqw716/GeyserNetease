@@ -194,28 +194,37 @@ public final class NeteasePackAdapter {
         return changed || rewritten > 0 ? bos.toByteArray() : zip;
     }
 
-    private static final java.util.regex.Pattern JSON_STRING = java.util.regex.Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
-
+    // Hand-written scanner: java.util.regex alternation recursion overflows the stack on long JSON strings (r10 StackOverflowError).
     static byte[] rewriteRefs(byte[] body, Map<String, String> refs) {
         String text = new String(body, StandardCharsets.UTF_8);
-        java.util.regex.Matcher m = JSON_STRING.matcher(text);
-        StringBuilder sb = new StringBuilder(text.length());
-        boolean any = false;
-        while (m.find()) {
-            String raw = m.group(1);
-            String v = raw.replace("\\/", "/");
-            String lead = v.startsWith("./") ? "./" : (v.startsWith("/") ? "/" : "");
-            String key = v.substring(lead.length());
-            String rep = refs.get(key);
-            if (rep != null) {
-                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement("\"" + lead + rep + "\""));
-                any = true;
-            } else {
-                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+        StringBuilder sb = null;
+        int n = text.length(), last = 0, i = 0;
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c != '"') { i++; continue; }
+            int j = i + 1;
+            while (j < n) {
+                char d = text.charAt(j);
+                if (d == '\\') { j += 2; continue; }
+                if (d == '"') break;
+                j++;
             }
+            if (j >= n) break;
+            String raw = text.substring(i + 1, j);
+            if (raw.length() <= 4096) {
+                String v = raw.replace("\\/", "/");
+                String lead = v.startsWith("./") ? "./" : (v.startsWith("/") ? "/" : "");
+                String rep = refs.get(v.substring(lead.length()));
+                if (rep != null) {
+                    if (sb == null) sb = new StringBuilder(n + 64);
+                    sb.append(text, last, i).append('"').append(lead).append(rep).append('"');
+                    last = j + 1;
+                }
+            }
+            i = j + 1;
         }
-        if (!any) return body;
-        m.appendTail(sb);
+        if (sb == null) return body;
+        sb.append(text, last, n);
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 

@@ -15,7 +15,7 @@ import org.geysermc.geyser.api.extension.*;
 public class NeteaseExtension implements Extension {
 
     /** 构建标识：用于在服务器日志中确认运行的是哪个版本。 */
-    public static final String BUILD_TAG = "geyser2.12.1-r10-20261218";
+    public static final String BUILD_TAG = "geyser2.12.1-r11-20261218";
 
     /** 诊断日志开关：-DGeyserNetease.Debug=true 打开（默认关闭）。 */
     public static final boolean DEBUG =

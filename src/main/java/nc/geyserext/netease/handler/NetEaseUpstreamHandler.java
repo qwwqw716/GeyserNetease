@@ -124,6 +124,43 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
     }
 
     private NeteaseSession neteaseSession;
+    private final java.util.Map<java.util.UUID, nc.geyserext.netease.pack.NeteasePackAdapter.Patched> patchedPacks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Override
+    protected nc.geyserext.netease.pack.NeteasePackAdapter.Patched patchedPack(java.util.UUID packId) {
+        return patchedPacks.get(packId);
+    }
+
+    /** Builds the ResourcePacksInfo for a NetEase client: every pack patched for its engine version, URL packs sent by chunks. */
+    private ResourcePacksInfoPacket buildPacksInfo() {
+        ResourcePacksInfoPacket rpi = new ResourcePacksInfoPacket();
+        String gameVersion = session.getClientData() != null ? session.getClientData().getGameVersion() : null;
+        int[] client = nc.geyserext.netease.pack.NeteasePackAdapter.parseVersion(gameVersion);
+        for (var e : this.resourcePackLoadEvent.infoPacketEntries()) {
+            var holder = this.resourcePackLoadEvent.getPacks().get(e.getPackId());
+            if (holder != null) {
+                var p = nc.geyserext.netease.pack.NeteasePackAdapter.get(holder, client);
+                if (p != null) {
+                    patchedPacks.put(e.getPackId(), p);
+                    e.setPackSize(p.data().length);
+                    if (!nc.geyserext.netease.pack.NeteasePackAdapter.KEEP_CDN && e.getCdnUrl() != null && !e.getCdnUrl().isEmpty()) {
+                        NeteaseExtension.LOG.info("[GeyserNetease] 资源包 " + e.getPackId() + " 改为直接分块发送（原 URL " + e.getCdnUrl() + "）");
+                        e.setCdnUrl("");
+                    }
+                }
+            }
+            rpi.getResourcePackInfos().add(e);
+        }
+        rpi.setVibrantVisualsForceDisabled(!session.isAllowVibrantVisuals());
+        rpi.setForcedToAccept(geyser.config().gameplay().forceResourcePacks() || resourcePackLoadEvent.isIntegratedPackActive());
+        rpi.setWorldTemplateId(java.util.UUID.randomUUID());
+        rpi.setWorldTemplateVersion("*");
+        NeteaseExtension.LOG.info("[GeyserNetease] 下发资源包 " + rpi.getResourcePackInfos().size() + " 个（客户端 " + gameVersion + "），强制=" + rpi.isForcedToAccept());
+        for (var e : rpi.getResourcePackInfos()) {
+            NeteaseExtension.LOG.info("[GeyserNetease]   包 " + e.getPackId() + " v" + e.getPackVersion() + " 大小=" + e.getPackSize() + (patchedPacks.containsKey(e.getPackId()) ? "" : "（未适配）"));
+        }
+        return rpi;
+    }
     public NetEaseUpstreamHandler(GeyserImpl geyser, GeyserSession session) {
         super(geyser, session);
     }
@@ -258,14 +295,8 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         ps.setStatus(PlayStatusPacket.Status.LOGIN_SUCCESS);
         session.sendUpstreamPacket(ps);
 
-        ResourcePacksInfoPacket rpi = new ResourcePacksInfoPacket();
-        rpi.getResourcePackInfos().addAll(this.resourcePackLoadEvent.infoPacketEntries());
-        rpi.setVibrantVisualsForceDisabled(!session.isAllowVibrantVisuals());
-        rpi.setForcedToAccept(geyser.config().gameplay().forceResourcePacks() || resourcePackLoadEvent.isIntegratedPackActive());
-        rpi.setWorldTemplateId(java.util.UUID.randomUUID());
-        rpi.setWorldTemplateVersion("*");
+        ResourcePacksInfoPacket rpi = buildPacksInfo();
         session.sendUpstreamPacket(rpi);
-        NeteaseExtension.LOG.info("[GeyserNetease] 已下发 PlayStatus(LOGIN_SUCCESS) + ResourcePacksInfo");
 
         if (SNIFF_ENABLED) startJavaSniffer();
         GeyserLocale.loadGeyserLocale(session.locale());
@@ -290,12 +321,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             }
             if (session.isClosed()) return PacketSignal.HANDLED;
             session.integratedPackActive(resourcePackLoadEvent.isIntegratedPackActive());
-            ResourcePacksInfoPacket rpi = new ResourcePacksInfoPacket();
-            rpi.getResourcePackInfos().addAll(this.resourcePackLoadEvent.infoPacketEntries());
-            rpi.setVibrantVisualsForceDisabled(!session.isAllowVibrantVisuals());
-            rpi.setForcedToAccept(geyser.config().gameplay().forceResourcePacks() || resourcePackLoadEvent.isIntegratedPackActive());
-            rpi.setWorldTemplateId(java.util.UUID.randomUUID()); rpi.setWorldTemplateVersion("*");
-            session.sendUpstreamPacket(rpi);
+            session.sendUpstreamPacket(buildPacksInfo());
             return PacketSignal.HANDLED;
         }
         return super.handle(packet);
@@ -306,6 +332,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         if (neteaseSession == null) return super.handle(packet);
         if (session.getUpstream().isClosed() || session.isClosed()) return PacketSignal.HANDLED;
         if (finishedResourcePackSending) return PacketSignal.HANDLED;
+        NeteaseExtension.LOG.info("[GeyserNetease] 客户端资源包回应: " + packet.getStatus() + " " + packet.getPackIds());
 
         switch (packet.getStatus()) {
             case COMPLETED -> {

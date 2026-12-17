@@ -352,7 +352,14 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         }
 
         PackCodec codec = holder.codec();
-        if (codec instanceof GeyserUrlPackCodec urlPackCodec) {
+        nc.geyserext.netease.pack.NeteasePackAdapter.Patched patched = patchedPack(packet.getPackId());
+        if (patched != null) {
+            if (finishedResourcePackSending) {
+                chunkRequestQueue.clear();
+                session.disconnect("Duplicate resource pack packet received!");
+                return;
+            }
+        } else if (codec instanceof GeyserUrlPackCodec urlPackCodec) {
             ResourcePackLoader.testRemotePack(session, urlPackCodec, holder);
             if (!resourcePackLoadEvent.value(holder.uuid(), ResourcePackOption.Type.FALLBACK, true)) {
                 session.disconnect("Unable to provide downloaded resource pack. Contact an administrator!");
@@ -370,9 +377,10 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         long offsetLong = (long) chunkIndex * GeyserResourcePack.CHUNK_SIZE;
         // chunkIndex 完全由客户端控制：负值或越界会让 channel.position 抛异常并中断连接处理，
         // 属恶意构造，按资源包错误直接断开。
-        if (chunkIndex < 0 || offsetLong > codec.size()) {
+        long packSize = patched != null ? patched.data().length : codec.size();
+        if (chunkIndex < 0 || offsetLong > packSize) {
             GeyserImpl.getInstance().getLogger().debug("Client %s requested invalid pack chunk index %s (pack size %s)",
-                session.bedrockUsername(), chunkIndex, codec.size());
+                session.bedrockUsername(), chunkIndex, packSize);
             chunkRequestQueue.clear();
             session.disconnect("disconnectionScreen.resourcePack");
             return;
@@ -385,10 +393,12 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         data.setPackId(packet.getPackId());
 
         int offset = (int) offsetLong;
-        long remainingSize = codec.size() - offset;
+        long remainingSize = packSize - offset;
         byte[] packData = new byte[(int) MathUtils.constrain(remainingSize, 0, GeyserResourcePack.CHUNK_SIZE)];
 
-        try (SeekableByteChannel channel = codec.serialize()) {
+        if (patched != null) {
+            System.arraycopy(patched.data(), offset, packData, 0, packData.length);
+        } else try (SeekableByteChannel channel = codec.serialize()) {
             channel.position(offset);
             channel.read(ByteBuffer.wrap(packData, 0, packData.length));
         } catch (Exception e) {
@@ -404,6 +414,11 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         if (remainingSize <= GeyserResourcePack.CHUNK_SIZE && !packsToSend.isEmpty()) {
             sendPackDataInfo(packsToSend.pop());
         }
+    }
+
+    /** A patched copy of the pack to serve instead of the codec's bytes; null to serve the original. */
+    protected nc.geyserext.netease.pack.NeteasePackAdapter.Patched patchedPack(UUID packId) {
+        return null;
     }
 
     protected void sendPackDataInfo(String id) {
@@ -440,11 +455,13 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         ResourcePackManifest.Header header = pack.manifest().header();
 
         data.setPackId(header.uuid());
-        int chunkCount = (int) Math.ceil(codec.size() / (double) GeyserResourcePack.CHUNK_SIZE);
+        nc.geyserext.netease.pack.NeteasePackAdapter.Patched patched = patchedPack(header.uuid());
+        long size = patched != null ? patched.data().length : codec.size();
+        int chunkCount = (int) Math.ceil(size / (double) GeyserResourcePack.CHUNK_SIZE);
         data.setChunkCount(chunkCount);
-        data.setCompressedPackSize(codec.size());
+        data.setCompressedPackSize(size);
         data.setMaxChunkSize(GeyserResourcePack.CHUNK_SIZE);
-        data.setHash(codec.sha256());
+        data.setHash(patched != null ? patched.sha256() : codec.sha256());
         data.setPackVersion(packID[1]);
         data.setPremium(false);
         data.setType(ResourcePackType.RESOURCES);

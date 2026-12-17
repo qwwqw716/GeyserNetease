@@ -97,30 +97,126 @@ public final class NeteasePackAdapter {
         return buf;
     }
 
+    /** Files whose path inside the pack is longer than this are renamed for NetEase (-DGeyserNetease.PackMaxPath, 0 = off). */
+    public static final int MAX_PATH = Integer.getInteger("GeyserNetease.PackMaxPath", 64);
+
+    private static String extOf(String fileName) {
+        if (fileName.endsWith(".texture_set.json")) return ".texture_set.json";
+        int dot = fileName.lastIndexOf('.');
+        return dot > 0 ? fileName.substring(dot) : "";
+    }
+
+    private static boolean isText(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".json") || n.endsWith(".material") || n.endsWith(".lang");
+    }
+
     private static byte[] patchZip(byte[] zip, int[] client, String id) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream(zip.length + 1024);
-        boolean changed = false;
-        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip));
-             ZipOutputStream out = new ZipOutputStream(bos)) {
+        // read everything first: renaming needs the whole file list before any JSON is rewritten
+        LinkedHashMap<String, byte[]> files = new LinkedHashMap<>();
+        Map<String, Long> times = new HashMap<>();
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
             ZipEntry e;
-            Set<String> seen = new HashSet<>();
             while ((e = in.getNextEntry()) != null) {
-                if (!seen.add(e.getName())) continue;
-                byte[] body = in.readAllBytes();
-                String name = e.getName();
-                // manifest.json at the root or in a single top-level folder
-                if (!e.isDirectory() && (name.equals("manifest.json") || name.matches("[^/]+/manifest\\.json"))) {
+                if (files.containsKey(e.getName())) continue;
+                files.put(e.getName(), e.isDirectory() ? null : in.readAllBytes());
+                if (e.getTime() > 0) times.put(e.getName(), e.getTime());
+            }
+        }
+        boolean changed = false;
+
+        // pack root: "" or "folder/" when the manifest sits in one top-level folder
+        String root = "";
+        for (String n : files.keySet()) {
+            if (n.matches("[^/]+/manifest\\.json") && !files.containsKey("manifest.json")) { root = n.substring(0, n.indexOf('/') + 1); break; }
+        }
+
+        // 1) shorten long paths (NetEase/Bedrock rejects packs with paths over ~80 characters)
+        Map<String, String> refs = new HashMap<>(); // old reference -> new reference (with and without extension)
+        if (MAX_PATH > 0) {
+            LinkedHashMap<String, byte[]> renamed = new LinkedHashMap<>();
+            int count = 0;
+            for (Map.Entry<String, byte[]> en : files.entrySet()) {
+                String name = en.getKey();
+                byte[] body = en.getValue();
+                if (body == null) { // directory entries are optional in a zip; drop the long ones
+                    if (name.length() - root.length() > MAX_PATH) { changed = true; continue; }
+                    renamed.put(name, null); continue;
+                }
+                String rel = name.startsWith(root) ? name.substring(root.length()) : name;
+                if (rel.length() <= MAX_PATH || !rel.contains("/")) { renamed.put(name, body); continue; }
+                String fileName = rel.substring(rel.lastIndexOf('/') + 1);
+                String ext = extOf(fileName);
+                String noExt = rel.substring(0, rel.length() - ext.length());
+                String top = rel.substring(0, rel.indexOf('/'));
+                String hash;
+                try {
+                    byte[] d = MessageDigest.getInstance("SHA-1").digest(noExt.getBytes(StandardCharsets.UTF_8));
+                    hash = HexFormat.of().formatHex(d).substring(0, 16);
+                } catch (Exception ex) { hash = Integer.toHexString(noExt.hashCode()); }
+                String newNoExt = top + "/ng/" + hash;
+                String newRel = newNoExt + ext;
+                refs.put(noExt, newNoExt);
+                refs.put(rel, newRel);
+                renamed.put(root + newRel, body);
+                count++;
+                changed = true;
+            }
+            if (count > 0) {
+                NeteaseExtension.LOG.info("[GeyserNetease] 资源包适配 " + id + ": " + count + " 个文件路径超过 " + MAX_PATH + " 字符，已改短并同步改引用");
+            }
+            files = renamed;
+        }
+
+        // 2) rewrite references in text files (exact JSON string tokens only), 3) manifest patch
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(zip.length + 1024);
+        int rewritten = 0;
+        try (ZipOutputStream out = new ZipOutputStream(bos)) {
+            for (Map.Entry<String, byte[]> en : files.entrySet()) {
+                String name = en.getKey();
+                byte[] body = en.getValue();
+                if (body != null && name.equals(root + "manifest.json")) {
                     byte[] patched = patchManifest(body, client, id + ":" + name);
                     if (patched != body) { body = patched; changed = true; }
+                } else if (body != null && !refs.isEmpty() && isText(name)) {
+                    byte[] r = rewriteRefs(body, refs);
+                    if (r != body) { body = r; rewritten++; }
                 }
                 ZipEntry ne = new ZipEntry(name);
-                if (e.getTime() > 0) ne.setTime(e.getTime());
+                Long t = times.get(name);
+                if (t != null) ne.setTime(t);
                 out.putNextEntry(ne);
-                if (!e.isDirectory()) out.write(body);
+                if (body != null) out.write(body);
                 out.closeEntry();
             }
         }
-        return changed ? bos.toByteArray() : zip;
+        if (rewritten > 0) NeteaseExtension.LOG.info("[GeyserNetease] 资源包适配 " + id + ": 改写了 " + rewritten + " 个文件里的路径引用");
+        return changed || rewritten > 0 ? bos.toByteArray() : zip;
+    }
+
+    private static final java.util.regex.Pattern JSON_STRING = java.util.regex.Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
+
+    static byte[] rewriteRefs(byte[] body, Map<String, String> refs) {
+        String text = new String(body, StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = JSON_STRING.matcher(text);
+        StringBuilder sb = new StringBuilder(text.length());
+        boolean any = false;
+        while (m.find()) {
+            String raw = m.group(1);
+            String v = raw.replace("\\/", "/");
+            String lead = v.startsWith("./") ? "./" : (v.startsWith("/") ? "/" : "");
+            String key = v.substring(lead.length());
+            String rep = refs.get(key);
+            if (rep != null) {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement("\"" + lead + rep + "\""));
+                any = true;
+            } else {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+            }
+        }
+        if (!any) return body;
+        m.appendTail(sb);
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     static byte[] patchManifest(byte[] body, int[] client, String where) {

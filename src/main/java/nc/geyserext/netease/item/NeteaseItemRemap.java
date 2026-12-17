@@ -122,12 +122,31 @@ public final class NeteaseItemRemap implements NeteaseItemTranslator {
         }
     }
 
+    /**
+     * Geyser platform jars relocate fastutil, so ItemMappings#getItemDefinitions() has a different return
+     * type at runtime than at compile time. Call it reflectively and read it as a plain java.util.Map.
+     */
+    @SuppressWarnings("unchecked")
+    private static java.util.Collection<ItemDefinition> itemDefinitionsOf(ItemMappings mappings) {
+        try {
+            Object r = ItemMappings.class.getMethod("getItemDefinitions").invoke(mappings);
+            if (r instanceof Map<?, ?> m) return (java.util.Collection<ItemDefinition>) m.values();
+        } catch (ReflectiveOperationException ignored) {}
+        // Fallback: walk definitions by ID through the DefinitionRegistry interface.
+        List<ItemDefinition> out = new ArrayList<>();
+        for (int id = -4096; id <= 8192; id++) {
+            ItemDefinition d = mappings.getDefinition(id);
+            if (d != null && d.getRuntimeId() == id) out.add(d);
+        }
+        return out;
+    }
+
     private NeteaseItemRemap(ItemMappings mappings, boolean hashBlocks) {
         this.hashBlocks = hashBlocks;
         ClientPalette palette = palette();
 
         Map<String, ItemDefinition> proxyByName = new LinkedHashMap<>();
-        for (ItemDefinition def : mappings.getItemDefinitions().values()) {
+        for (ItemDefinition def : itemDefinitionsOf(mappings)) {
             if (def != null && def.getIdentifier() != null) proxyByName.putIfAbsent(def.getIdentifier(), def);
         }
 

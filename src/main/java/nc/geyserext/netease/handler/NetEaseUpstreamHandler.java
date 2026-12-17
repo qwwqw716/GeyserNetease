@@ -137,11 +137,16 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         String gameVersion = session.getClientData() != null ? session.getClientData().getGameVersion() : null;
         int[] client = nc.geyserext.netease.pack.NeteasePackAdapter.parseVersion(gameVersion);
         for (var e : this.resourcePackLoadEvent.infoPacketEntries()) {
+            if (nc.geyserext.netease.pack.NeteasePackAdapter.skipped(e.getPackId())) {
+                NeteaseExtension.LOG.info("[GeyserNetease] 跳过资源包 " + e.getPackId() + "（PackSkip）");
+                continue;
+            }
             var holder = this.resourcePackLoadEvent.getPacks().get(e.getPackId());
             if (holder != null) {
                 var p = nc.geyserext.netease.pack.NeteasePackAdapter.get(holder, client);
                 if (p != null) {
                     patchedPacks.put(e.getPackId(), p);
+                    e.setPackVersion(nc.geyserext.netease.pack.NeteasePackAdapter.bumped(e.getPackVersion()));
                     e.setPackSize(p.data().length);
                     if (!nc.geyserext.netease.pack.NeteasePackAdapter.KEEP_CDN && e.getCdnUrl() != null && !e.getCdnUrl().isEmpty()) {
                         NeteaseExtension.LOG.info("[GeyserNetease] 资源包 " + e.getPackId() + " 改为直接分块发送（原 URL " + e.getCdnUrl() + "）");
@@ -400,7 +405,15 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                 ResourcePackStackPacket sp = new ResourcePackStackPacket();
                 sp.setExperimentsPreviouslyToggled(false); sp.setForcedToAccept(true);
                 sp.setGameVersion(session.getClientData() != null ? session.getClientData().getGameVersion() : "1.21.40");
-                sp.getResourcePacks().addAll(this.resourcePackLoadEvent.orderedPacks()); session.sendUpstreamPacket(sp);
+                for (var en : this.resourcePackLoadEvent.orderedPacks()) {
+                    java.util.UUID id;
+                    try { id = java.util.UUID.fromString(en.getPackId()); } catch (IllegalArgumentException ex) { sp.getResourcePacks().add(en); continue; }
+                    if (nc.geyserext.netease.pack.NeteasePackAdapter.skipped(id)) continue;
+                    String ver = patchedPacks.containsKey(id) ? nc.geyserext.netease.pack.NeteasePackAdapter.bumped(en.getPackVersion()) : en.getPackVersion();
+                    sp.getResourcePacks().add(new ResourcePackStackPacket.Entry(en.getPackId(), ver, en.getSubPackName()));
+                }
+                NeteaseExtension.LOG.info("[GeyserNetease] 资源包栈: " + sp.getResourcePacks());
+                session.sendUpstreamPacket(sp);
             }
             case REFUSED -> session.disconnect("disconnectionScreen.resourcePack");
             default -> session.disconnect("disconnectionScreen.resourcePack");

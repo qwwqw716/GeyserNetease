@@ -28,6 +28,25 @@ public final class NeteasePackAdapter {
     public static final boolean PATCH = !"false".equalsIgnoreCase(System.getProperty("GeyserNetease.PackPatch"));
     public static final boolean KEEP_CDN = "keep".equalsIgnoreCase(System.getProperty("GeyserNetease.PackCdn"));
 
+    /** Adds N to each pack's patch version so NetEase clients ignore a stale cached copy and download again. 0 = off. */
+    public static final int BUMP = Integer.getInteger("GeyserNetease.PackBump", 1);
+    /** Comma-separated UUID prefixes of packs to leave out for NetEase clients (to find the pack that fails to load). */
+    public static final java.util.List<String> SKIP = java.util.Arrays.stream(System.getProperty("GeyserNetease.PackSkip", "").split(","))
+            .map(String::trim).map(String::toLowerCase).filter(x -> !x.isEmpty()).toList();
+
+    public static boolean skipped(java.util.UUID id) {
+        String s = id.toString().toLowerCase();
+        for (String p : SKIP) if (s.startsWith(p)) return true;
+        return false;
+    }
+
+    /** "1.0.0" -> "1.0.1" when BUMP=1. */
+    public static String bumped(String version) {
+        if (BUMP <= 0 || version == null) return version;
+        int[] v = parseVersion(version);
+        return v[0] + "." + v[1] + "." + (v[2] + BUMP);
+    }
+
     public record Patched(byte[] data, byte[] sha256) {}
 
     private static final Map<String, Patched> CACHE = new ConcurrentHashMap<>();
@@ -49,15 +68,15 @@ public final class NeteasePackAdapter {
         PackCodec codec = holder.codec();
         String key;
         try {
-            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client);
+            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client) + "_b" + BUMP;
         } catch (Throwable t) {
-            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client);
+            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client) + "_b" + BUMP;
         }
         Patched cached = CACHE.get(key);
         if (cached != null) return cached;
         try {
             byte[] original = readAll(codec);
-            byte[] data = PATCH ? patchZip(original, client, holder.uuid().toString()) : original;
+            byte[] data = (PATCH || BUMP > 0) ? patchZip(original, client, holder.uuid().toString()) : original;
             Patched p = new Patched(data, MessageDigest.getInstance("SHA-256").digest(data));
             CACHE.put(key, p);
             return p;
@@ -112,7 +131,7 @@ public final class NeteasePackAdapter {
             List<String> notes = new ArrayList<>();
 
             int fmt = m.has("format_version") ? m.get("format_version").getAsInt() : 2;
-            if (fmt >= 3) {
+            if (PATCH && fmt >= 3) {
                 m.addProperty("format_version", 2);
                 notes.add("format_version " + fmt + "->2");
                 toArrays(m.getAsJsonObject("header"), "version");
@@ -123,7 +142,16 @@ public final class NeteasePackAdapter {
                 }
             }
             JsonObject header = m.getAsJsonObject("header");
-            if (header != null) {
+            if (header != null && BUMP > 0 && header.has("version")) {
+                int[] hv = versionOf(header.get("version"));
+                if (hv != null) {
+                    int[] nv = {hv[0], hv[1], hv[2] + BUMP};
+                    if (header.get("version").isJsonArray()) header.add("version", array(nv));
+                    else header.addProperty("version", nv[0] + "." + nv[1] + "." + nv[2]);
+                    notes.add("version " + Arrays.toString(hv) + "->" + Arrays.toString(nv) + "（刷新客户端缓存）");
+                }
+            }
+            if (PATCH && header != null) {
                 if (header.has("min_engine_version")) {
                     int[] v = versionOf(header.get("min_engine_version"));
                     if (v == null || compare(v, client) > 0) {

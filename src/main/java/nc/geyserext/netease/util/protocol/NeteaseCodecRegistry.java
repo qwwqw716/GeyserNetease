@@ -47,7 +47,19 @@ public final class NeteaseCodecRegistry {
             .maxItemNBTSize(100 * 1024)
             .maxStringLength(32 * 1024)
             .build());
-        CODECS.put(c.getProtocolVersion(), c.toBuilder().helper(() -> h).build());
+        BedrockCodec.Builder b = c.toBuilder().helper(() -> h);
+        int v = c.getProtocolVersion();
+        b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.ResourcePackClientResponsePacket.class, NeteaseExtraSerializers.CLIENT_RESPONSE);
+        if (v >= 860) {
+            b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.SetPlayerInventoryOptionsPacket.class, NeteaseExtraSerializers.INVENTORY_OPTIONS_V860);
+        }
+        if (v >= 898) {
+            b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.ResourcePackStackPacket.class, NeteaseExtraSerializers.STACK_V898);
+            b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.AnimatePacket.class, NeteaseExtraSerializers.ANIMATE_V898);
+            b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.CommandRequestPacket.class, NeteaseExtraSerializers.COMMAND_REQUEST_V898);
+            b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.ContainerOpenPacket.class, NeteaseExtraSerializers.CONTAINER_OPEN_V898);
+        }
+        CODECS.put(v, b.build());
     }
 
     public static BedrockCodec getCodec(int version) { return CODECS.get(version); }

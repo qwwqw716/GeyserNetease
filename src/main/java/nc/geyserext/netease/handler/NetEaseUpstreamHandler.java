@@ -348,7 +348,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             case SEND_PACKS -> { if (!packet.getPackIds().isEmpty()) { packsToSend.addAll(packet.getPackIds()); sendPackDataInfo(packsToSend.pop()); } return PacketSignal.HANDLED; }
             case HAVE_ALL_PACKS -> {
                 ResourcePackStackPacket sp = new ResourcePackStackPacket();
-                sp.setExperimentsPreviouslyToggled(false); sp.setForcedToAccept(false);
+                sp.setExperimentsPreviouslyToggled(false); sp.setForcedToAccept(true);
                 sp.setGameVersion(session.getClientData() != null ? session.getClientData().getGameVersion() : "1.21.40");
                 sp.getResourcePacks().addAll(this.resourcePackLoadEvent.orderedPacks()); session.sendUpstreamPacket(sp);
             }

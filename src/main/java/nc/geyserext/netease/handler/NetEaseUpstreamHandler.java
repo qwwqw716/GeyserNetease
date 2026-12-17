@@ -236,6 +236,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                 if (session.getClientData() == null)
                     session.setClientData(buildFakeClientData(name));
                 patchServerAddress(session.getClientData());
+                nc.geyserext.netease.session.NeteaseSkinFallback.apply(session.getClientData(), name);
 
                 neteaseSession.setLoginDeferred(false);
                 NeteaseExtension.LOG.info("[GeyserNetease] 已跳过 ServerToClientHandshake（网易客户端收到该包会静默忽略并超时）");

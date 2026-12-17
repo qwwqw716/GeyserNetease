@@ -38,18 +38,26 @@ public final class NeteaseCodecRegistry {
      * 现在改用与上游 Geyser/bedrock-codec 一致的上限，既保留防护，又足够容纳正常网易包
      * （皮肤贴图 &lt; 1MB、geo JSON &lt; 32KB、列表条目远小于 1536）。</p>
      */
+    private static final EncodingSettings ENCODING = EncodingSettings.builder()
+        .maxListSize(1536)
+        .maxByteArraySize(1024 * 1024)
+        .maxNetworkNBTSize(512 * 1024 * 1024)
+        .maxItemNBTSize(100 * 1024)
+        .maxStringLength(32 * 1024)
+        .build();
+
     private static void register(BedrockCodec c) {
-        BedrockCodecHelper h = c.createHelper();
-        h.setEncodingSettings(EncodingSettings.builder()
-            .maxListSize(1536)
-            .maxByteArraySize(1024 * 1024)
-            .maxNetworkNBTSize(512 * 1024 * 1024)
-            .maxItemNBTSize(100 * 1024)
-            .maxStringLength(32 * 1024)
-            .build());
-        BedrockCodec.Builder b = c.toBuilder().helper(() -> h);
+        // One helper per connection (the factory is called for every pipeline). Before r7 a single helper was
+        // shared by every NetEase session, so per-session state (Geyser's item/block registries, the hash-aware
+        // block registry, the item ID translator) leaked between players.
+        BedrockCodec.Builder b = c.toBuilder().helper(() -> {
+            BedrockCodecHelper h = c.createHelper();
+            h.setEncodingSettings(ENCODING);
+            return h;
+        });
         int v = c.getProtocolVersion();
         b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.ResourcePackClientResponsePacket.class, NeteaseExtraSerializers.CLIENT_RESPONSE);
+        b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.ClientCacheBlobStatusPacket.class, NeteaseExtraSerializers.CLIENT_CACHE_BLOB_STATUS);
         if (v >= 860) {
             b.updateSerializer(org.cloudburstmc.protocol.bedrock.packet.SetPlayerInventoryOptionsPacket.class, NeteaseExtraSerializers.INVENTORY_OPTIONS_V860);
         }

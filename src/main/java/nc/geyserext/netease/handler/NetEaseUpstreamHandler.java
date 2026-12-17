@@ -278,13 +278,15 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             NeteaseExtension.LOG.error("Block hash table build failed", t);
         }
 
+        nc.geyserext.netease.session.SpoofedUpstream spoofed = null;
         try {
-            var spoofed = new nc.geyserext.netease.session.SpoofedUpstream(
+            spoofed = new nc.geyserext.netease.session.SpoofedUpstream(
                 session.getUpstream(), session.getUpstream().getSession(), rtToHash, hValid, patched, neteaseSession.uid(), spoofedVersion,
                 patched ? new nc.geyserext.netease.util.HashAwareBlockRegistry(byHash, blockMappings) : null);
             java.lang.reflect.Field upF = org.geysermc.geyser.session.GeyserSession.class.getDeclaredField("upstream");
             upF.setAccessible(true); upF.set(session, spoofed);
-        } catch (Exception e) { NeteaseExtension.LOG.error("SpoofedUpstream inject failed: " + e.getMessage()); }
+        } catch (Exception e) { NeteaseExtension.LOG.error("SpoofedUpstream inject failed: " + e.getMessage()); spoofed = null; }
+        installItemRemap(spoofed, patched);
 
         geyser.getSessionManager().addPendingSession(session);
         geyser.eventBus().fire(new SessionInitializeEvent(session));
@@ -302,6 +304,54 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         if (SNIFF_ENABLED) startJavaSniffer();
         GeyserLocale.loadGeyserLocale(session.locale());
         return PacketSignal.HANDLED;
+    }
+
+    /** Item runtime-ID remap 26.40 -> 1.21.130 for protocol-898 sessions; -DGeyserNetease.ItemRemap=false turns it off. */
+    private static final boolean ITEM_REMAP =
+        Boolean.parseBoolean(System.getProperty("GeyserNetease.ItemRemap", "true"));
+
+    private void installItemRemap(nc.geyserext.netease.session.SpoofedUpstream spoofed, boolean hashedBlocks) {
+        if (!ITEM_REMAP || spoofed == null) return;
+        try {
+            var helper = session.getUpstream().getSession().getPeer().getCodecHelper();
+            if (!(helper instanceof org.cloudburstmc.protocol.bedrock.codec.v898_netease.BedrockCodecHelper_v898_NetEase neHelper)) {
+                NeteaseExtension.debug("[GeyserNetease] 协议 v" + neteaseSession.codec().getProtocolVersion() + " 没有物品 ID 映射表，物品按 Geyser 原 ID 发送");
+                return;
+            }
+            var remap = nc.geyserext.netease.item.NeteaseItemRemap.forMappings(session.getItemMappings(), hashedBlocks);
+            neHelper.setItemTranslator(remap);
+            spoofed.setItemRemap(remap);
+        } catch (Throwable t) {
+            NeteaseExtension.LOG.error("[GeyserNetease] 物品 ID 映射安装失败，物品将按 Geyser 原 ID 发送（客户端可能显示为透明）", t);
+        }
+    }
+
+    /**
+     * mc-dreamland/Geyser (BedrockSetLocalPlayerAsInitializedTranslator) sends NetEase's SET_ENTITY_GRAVITY event
+     * (-0.08, vanilla player gravity) on the NetEase JSON channel (packet 203) once the local player is initialized
+     * and logged in. -DGeyserNetease.InitGravity=false turns it off.
+     */
+    private static final boolean INIT_GRAVITY =
+        Boolean.parseBoolean(System.getProperty("GeyserNetease.InitGravity", "true"));
+
+    @Override
+    public PacketSignal handle(SetLocalPlayerAsInitializedPacket packet) {
+        boolean wasInitialized = session.getUpstream().isInitialized();
+        PacketSignal signal = super.handle(packet);
+        try {
+            if (neteaseSession != null && INIT_GRAVITY && !wasInitialized && session.getUpstream().isInitialized()
+                    && session.isLoggedIn() && session.getPlayerEntity() != null
+                    && session.getPlayerEntity().geyserId() == packet.getRuntimeEntityId()) {
+                NetEaseJsonPacket json = new NetEaseJsonPacket();
+                json.setJson("{\"entityId\":" + session.getPlayerEntity().geyserId()
+                    + ",\"eventName\":\"SET_ENTITY_GRAVITY\",\"gravity\":-0.08}");
+                session.sendUpstreamPacket(json);
+                NeteaseExtension.debug("[GeyserNetease] 已发送网易 SET_ENTITY_GRAVITY(-0.08)");
+            }
+        } catch (Throwable t) {
+            NeteaseExtension.LOG.error("[GeyserNetease] 发送网易重力事件失败", t);
+        }
+        return signal;
     }
 
     @Override

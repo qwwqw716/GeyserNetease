@@ -116,4 +116,27 @@ public final class NeteaseExtraSerializers {
             if (buffer.isReadable()) VarInts.readUnsignedInt(buffer);
         }
     };
+
+    /**
+     * ClientCacheBlobStatus with the bounds checks of mc-dreamland's NeteaseClientCacheBlobStatusSerializer:
+     * NetEase clients send this packet (the blob cache is on by default there); a hostile length must not make
+     * the server loop or allocate before the buffer runs out. The extension never enables the blob cache, so
+     * the content is only read and dropped by the handler.
+     */
+    public static final BedrockPacketSerializer<ClientCacheBlobStatusPacket> CLIENT_CACHE_BLOB_STATUS =
+        new org.cloudburstmc.protocol.bedrock.codec.v361.serializer.ClientCacheBlobStatusSerializer_v361() {
+            private static final int MAX_STATUS_ENTRIES = 4095;
+
+            @Override
+            public void deserialize(ByteBuf buffer, BedrockCodecHelper helper, ClientCacheBlobStatusPacket packet) {
+                int naks = VarInts.readUnsignedInt(buffer);
+                int acks = VarInts.readUnsignedInt(buffer);
+                long total = (long) naks + acks;
+                if (naks < 0 || acks < 0 || total > MAX_STATUS_ENTRIES || total * Long.BYTES > buffer.readableBytes()) {
+                    throw new IllegalArgumentException("Invalid ClientCacheBlobStatus sizes: naks=" + naks + " acks=" + acks);
+                }
+                for (int i = 0; i < naks; i++) packet.getNaks().add(buffer.readLongLE());
+                for (int i = 0; i < acks; i++) packet.getAcks().add(buffer.readLongLE());
+            }
+        };
 }

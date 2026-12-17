@@ -75,7 +75,12 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
     protected boolean finishedResourcePackSending = false;
     protected final Deque<String> packsToSend = new ArrayDeque<>();
     protected final CompressionStrategy compressionStrategy;
-    private static final int PACKET_SEND_DELAY = 4 * 50;
+    /**
+     * Pause between resource pack chunks, in ms. mc-dreamland/Geyser makes this configurable for NetEase clients
+     * (netease.resource-pack-chunk-send-delay-ms, default 200, "set 0 or less to disable"); same default here,
+     * override with -DGeyserNetease.PackChunkDelayMs=&lt;ms&gt; (0 sends the next chunk right away).
+     */
+    private static final int PACKET_SEND_DELAY = Math.max(0, Integer.getInteger("GeyserNetease.PackChunkDelayMs", 200));
     private final Queue<ResourcePackChunkRequestPacket> chunkRequestQueue = new ConcurrentLinkedQueue<>();
     private boolean currentlySendingChunks = false;
     protected SessionLoadResourcePacksEventImpl resourcePackLoadEvent;

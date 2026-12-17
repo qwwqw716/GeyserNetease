@@ -45,6 +45,8 @@ public class SpoofedUpstream extends UpstreamSession {
      */
     private final org.cloudburstmc.protocol.common.DefinitionRegistry<BlockDefinition> hashAwareBlocks;
     private boolean skinConfirmed;
+    /** 物品 ID 映射（26.40 -> 1.21.130），仅 protocol 898 会话使用；null 表示不做物品改号。 */
+    private volatile nc.geyserext.netease.item.NeteaseItemRemap itemRemap;
     /** 已经警告过的“当前 codec 不认识的包类型”，避免同类包把日志刷爆。 */
     private final Set<Class<?>> unknownPacketWarned = new HashSet<>();
 
@@ -128,7 +130,11 @@ public class SpoofedUpstream extends UpstreamSession {
         return true;
     }
 
+    public void setItemRemap(nc.geyserext.netease.item.NeteaseItemRemap remap) { this.itemRemap = remap; }
+
     private BedrockPacket rewrite(BedrockPacket p) {
+        nc.geyserext.netease.item.NeteaseItemRemap remap = this.itemRemap;
+        if (remap != null) rewriteItems(p, remap);
         if (!hashing) return p;
         if (p instanceof UpdateBlockPacket ub) ub.setDefinition(wrapDef(ub.getDefinition()));
         else if (p instanceof StartGamePacket sg) {
@@ -139,6 +145,70 @@ public class SpoofedUpstream extends UpstreamSession {
             }
         }
         return p;
+    }
+
+    /**
+     * Packet-level part of the item ID remap. ItemData / recipe descriptors are translated by the codec helper
+     * ({@code BedrockCodecHelper_v898_NetEase}); here we only replace the item registry, drop creative entries
+     * and recipes that use items the 1.21.130 client does not have, and renumber the raw int IDs of potion and
+     * container mixes. Geyser builds a fresh packet (and list) per session, so editing them in place is safe.
+     */
+    private void rewriteItems(BedrockPacket p, nc.geyserext.netease.item.NeteaseItemRemap remap) {
+        if (p instanceof ItemComponentPacket icp) {
+            int before = icp.getItems().size();
+            icp.getItems().clear();
+            icp.getItems().addAll(remap.clientRegistry());
+            NeteaseExtension.debug("[netease] ItemComponent: Geyser " + before + " 个物品定义 -> 网易 " + icp.getItems().size() + " 个");
+        } else if (p instanceof CreativeContentPacket ccp) {
+            int before = ccp.getContents().size();
+            ccp.getContents().removeIf(c -> c.getItem() != null && remap.isMissing(c.getItem().getDefinition()));
+            if (before != ccp.getContents().size()) {
+                NeteaseExtension.debug("[netease] CreativeContent: 去掉 " + (before - ccp.getContents().size()) + " 个 1.21.130 没有的物品");
+            }
+        } else if (p instanceof CraftingDataPacket cdp) {
+            int before = cdp.getCraftingData().size();
+            cdp.getCraftingData().removeIf(r -> recipeUsesMissing(r, remap));
+            java.util.List<org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData> mixes = new ArrayList<>();
+            for (var m : cdp.getPotionMixData()) {
+                int in = remap.toClientId(m.getInputId()), re = remap.toClientId(m.getReagentId()), out = remap.toClientId(m.getOutputId());
+                if (in < 0 || re < 0 || out < 0) continue;
+                mixes.add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData(
+                    in, m.getInputMeta(), re, m.getReagentMeta(), out, m.getOutputMeta()));
+            }
+            cdp.getPotionMixData().clear();
+            cdp.getPotionMixData().addAll(mixes);
+            java.util.List<org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData> cmixes = new ArrayList<>();
+            for (var m : cdp.getContainerMixData()) {
+                int in = remap.toClientId(m.getInputId()), re = remap.toClientId(m.getReagentId()), out = remap.toClientId(m.getOutputId());
+                if (in < 0 || re < 0 || out < 0) continue;
+                cmixes.add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData(in, re, out));
+            }
+            cdp.getContainerMixData().clear();
+            cdp.getContainerMixData().addAll(cmixes);
+            if (before != cdp.getCraftingData().size()) {
+                NeteaseExtension.debug("[netease] CraftingData: 去掉 " + (before - cdp.getCraftingData().size()) + " 个用到 1.21.130 没有物品的配方");
+            }
+        }
+    }
+
+    private static boolean recipeUsesMissing(org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.RecipeData r,
+                                             nc.geyserext.netease.item.NeteaseItemRemap remap) {
+        if (r instanceof org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.CraftingRecipeData c) {
+            if (c.getIngredients() != null) for (var d : c.getIngredients()) if (descriptorMissing(d, remap)) return true;
+            if (c.getResults() != null) for (var i : c.getResults()) if (i != null && remap.isMissing(i.getDefinition())) return true;
+        } else if (r instanceof org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.SmithingTransformRecipeData s) {
+            return descriptorMissing(s.getTemplate(), remap) || descriptorMissing(s.getBase(), remap)
+                || descriptorMissing(s.getAddition(), remap) || (s.getResult() != null && remap.isMissing(s.getResult().getDefinition()));
+        } else if (r instanceof org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.SmithingTrimRecipeData t) {
+            return descriptorMissing(t.getTemplate(), remap) || descriptorMissing(t.getBase(), remap) || descriptorMissing(t.getAddition(), remap);
+        }
+        return false;
+    }
+
+    private static boolean descriptorMissing(org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.ItemDescriptorWithCount d,
+                                             nc.geyserext.netease.item.NeteaseItemRemap remap) {
+        return d != null && d.getDescriptor() instanceof org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.DefaultDescriptor dd
+            && remap.isMissing(dd.getItemId());
     }
 
     private void hook(BedrockPacket p, boolean immediate) {

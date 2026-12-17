@@ -15,8 +15,6 @@ import java.math.BigInteger;
 import java.util.Set;
 
 public class BedrockCodecHelper_v860_NetEase extends BedrockCodecHelper_v844 {
-    private static final int PLAYER_AUTH_INPUT_DATA_NETEASE = PlayerAuthInputData.RECEIVED_SERVER_DATA.ordinal() + 1;
-
     public BedrockCodecHelper_v860_NetEase(EntityDataTypeMap entityData, TypeMap<Class<?>> gameRulesTypes,
                                            TypeMap<ItemStackRequestActionType> stackRequestActionTypes,
                                            TypeMap<ContainerSlotType> containerSlotTypes, TypeMap<Ability> abilities,
@@ -24,37 +22,24 @@ public class BedrockCodecHelper_v860_NetEase extends BedrockCodecHelper_v844 {
         super(entityData, gameRulesTypes, stackRequestActionTypes, containerSlotTypes, abilities, textProcessingEventOrigins);
     }
 
+    /** NetEase 860/898 PlayerAuthInput flag layout, ported from mc-dreamland/Geyser (see NeteaseAuthInputFlags). */
     @Override
+    @SuppressWarnings("unchecked")
     public <T extends Enum<?>> void readLargeVarIntFlags(ByteBuf buffer, Set<T> flags, Class<T> clazz) {
-        boolean adaptNetEase = clazz == PlayerAuthInputData.class;
-        BigInteger flagsInt = VarInts.readUnsignedBigVarInt(buffer, clazz.getEnumConstants().length);
-        for (T flag : clazz.getEnumConstants()) {
-            int ordinal = flag.ordinal();
-            if (adaptNetEase) {
-                if (ordinal == PLAYER_AUTH_INPUT_DATA_NETEASE) {
-                    continue;
-                }
-                if (ordinal > PLAYER_AUTH_INPUT_DATA_NETEASE) {
-                    ordinal -= 1;
-                }
-            }
-            if (flagsInt.testBit(ordinal)) {
-                flags.add(flag);
-            }
+        if (clazz == PlayerAuthInputData.class) {
+            org.cloudburstmc.protocol.bedrock.codec.netease.NeteaseAuthInputFlags.read(buffer, (Set<PlayerAuthInputData>) flags);
+            return;
         }
+        super.readLargeVarIntFlags(buffer, flags, clazz);
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T extends Enum<?>> void writeLargeVarIntFlags(ByteBuf buffer, Set<T> flags, Class<T> clazz) {
-        boolean adaptNetEase = clazz == PlayerAuthInputData.class;
-        BigInteger flagsInt = BigInteger.ZERO;
-        for (T flag : flags) {
-            int ordinal = flag.ordinal();
-            if (adaptNetEase && ordinal >= PLAYER_AUTH_INPUT_DATA_NETEASE) {
-                ordinal += 1;
-            }
-            flagsInt = flagsInt.setBit(ordinal);
+        if (clazz == PlayerAuthInputData.class) {
+            org.cloudburstmc.protocol.bedrock.codec.netease.NeteaseAuthInputFlags.write(buffer, (Set<PlayerAuthInputData>) flags);
+            return;
         }
-        VarInts.writeUnsignedBigVarInt(buffer, flagsInt);
+        super.writeLargeVarIntFlags(buffer, flags, clazz);
     }
 }

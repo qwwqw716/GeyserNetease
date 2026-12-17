@@ -15,6 +15,16 @@ public class NetEaseJsonSerializer implements BedrockPacketSerializer<NetEaseJso
 
     @Override
     public void deserialize(ByteBuf buffer, BedrockCodecHelper helper, NetEaseJsonPacket packet) {
-        packet.setJson(helper.readString(buffer));
+        // 0xCB is a bidirectional NetEase event channel; serverbound payloads are not always one string
+        // (mc-dreamland/Geyser NeteaseJsonSerializer just skips them). Read a string when it parses, otherwise
+        // consume the opaque payload so the packet is ignored instead of failing the decode.
+        int start = buffer.readerIndex();
+        try {
+            packet.setJson(helper.readString(buffer));
+        } catch (RuntimeException e) {
+            buffer.readerIndex(start);
+            packet.setJson("");
+        }
+        buffer.skipBytes(buffer.readableBytes());
     }
 }

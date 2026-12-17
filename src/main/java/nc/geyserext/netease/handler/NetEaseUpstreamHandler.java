@@ -126,6 +126,18 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
     private NeteaseSession neteaseSession;
     private final java.util.Map<java.util.UUID, nc.geyserext.netease.pack.NeteasePackAdapter.Patched> patchedPacks = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * NetEase (local room) clients answer ResourcePacksInfo with HAVE_ALL_PACKS/COMPLETED without asking for the packs.
+     * Force mode pushes every pack anyway: the first such answer is treated as SEND_PACKS for all packs, and the
+     * stack is sent after the last chunk if the client does not ask for it. -DGeyserNetease.PackForce=false turns it off.
+     */
+    private static final boolean PACK_FORCE = Boolean.parseBoolean(System.getProperty("GeyserNetease.PackForce", "true"));
+    /** In force mode, advertise an empty pack list in ResourcePacksInfo (as other NetEase servers do). */
+    private static final boolean PACK_FORCE_EMPTY_INFO = Boolean.parseBoolean(System.getProperty("GeyserNetease.PackForceEmptyInfo", "true"));
+    private final java.util.List<String> forcedPackIds = new java.util.ArrayList<>();
+    private boolean forceStarted = false;
+    private volatile boolean stackSent = false;
+
     @Override
     protected nc.geyserext.netease.pack.NeteasePackAdapter.Patched patchedPack(java.util.UUID packId) {
         return patchedPacks.get(packId);
@@ -156,6 +168,8 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             }
             rpi.getResourcePackInfos().add(e);
         }
+        forcedPackIds.clear();
+        for (var e : rpi.getResourcePackInfos()) forcedPackIds.add(e.getPackId() + "_" + e.getPackVersion());
         rpi.setVibrantVisualsForceDisabled(!session.isAllowVibrantVisuals());
         rpi.setForcedToAccept(geyser.config().gameplay().forceResourcePacks() || resourcePackLoadEvent.isIntegratedPackActive());
         rpi.setWorldTemplateId(java.util.UUID.randomUUID());
@@ -163,6 +177,10 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         NeteaseExtension.LOG.info("[GeyserNetease] 下发资源包 " + rpi.getResourcePackInfos().size() + " 个（客户端 " + gameVersion + "），强制=" + rpi.isForcedToAccept());
         for (var e : rpi.getResourcePackInfos()) {
             NeteaseExtension.LOG.info("[GeyserNetease]   包 " + e.getPackId() + " v" + e.getPackVersion() + " 大小=" + e.getPackSize() + (patchedPacks.containsKey(e.getPackId()) ? "" : "（未适配）"));
+        }
+        if (PACK_FORCE && !forcedPackIds.isEmpty()) {
+            NeteaseExtension.LOG.info("[GeyserNetease] 强制推送模式: 客户端回应后主动下发 " + forcedPackIds.size() + " 个包" + (PACK_FORCE_EMPTY_INFO ? "（ResourcePacksInfo 列表留空）" : ""));
+            if (PACK_FORCE_EMPTY_INFO) rpi.getResourcePackInfos().clear();
         }
         return rpi;
     }
@@ -390,6 +408,15 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         if (finishedResourcePackSending) return PacketSignal.HANDLED;
         NeteaseExtension.LOG.info("[GeyserNetease] 客户端资源包回应: " + packet.getStatus() + " " + packet.getPackIds());
 
+        if (PACK_FORCE && !forceStarted && !forcedPackIds.isEmpty()
+                && packet.getStatus() != ResourcePackClientResponsePacket.Status.SEND_PACKS) {
+            forceStarted = true;
+            NeteaseExtension.LOG.info("[GeyserNetease] 改写为 SEND_PACKS，主动推送: " + forcedPackIds);
+            packsToSend.addAll(forcedPackIds);
+            sendPackDataInfo(packsToSend.pop());
+            return PacketSignal.HANDLED;
+        }
+
         switch (packet.getStatus()) {
             case COMPLETED -> {
                 finishedResourcePackSending = true;
@@ -400,8 +427,31 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                 }
                 neteaseSession.setAuthenticated(true);
             }
-            case SEND_PACKS -> { if (!packet.getPackIds().isEmpty()) { packsToSend.addAll(packet.getPackIds()); sendPackDataInfo(packsToSend.pop()); } return PacketSignal.HANDLED; }
-            case HAVE_ALL_PACKS -> {
+            case SEND_PACKS -> { if (!packet.getPackIds().isEmpty()) { forceStarted = true; packsToSend.addAll(packet.getPackIds()); sendPackDataInfo(packsToSend.pop()); } return PacketSignal.HANDLED; }
+            case HAVE_ALL_PACKS -> sendPackStack();
+            case REFUSED -> session.disconnect("disconnectionScreen.resourcePack");
+            default -> session.disconnect("disconnectionScreen.resourcePack");
+        }
+        return PacketSignal.HANDLED;
+    }
+
+    @Override
+    protected void onLastPackChunkSent() {
+        if (neteaseSession == null || !forceStarted) return;
+        NeteaseExtension.LOG.info("[GeyserNetease] 资源包已全部发完，3 秒内客户端没回应就主动发资源包栈");
+        session.scheduleInEventLoop(() -> {
+            if (!stackSent && !session.isClosed()) {
+                NeteaseExtension.LOG.info("[GeyserNetease] 客户端未回 HAVE_ALL_PACKS，主动发资源包栈");
+                sendPackStack();
+            }
+        }, 3, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private synchronized void sendPackStack() {
+        if (stackSent) return;
+        stackSent = true;
+        {
+            {
                 ResourcePackStackPacket sp = new ResourcePackStackPacket();
                 sp.setExperimentsPreviouslyToggled(false); sp.setForcedToAccept(true);
                 sp.setGameVersion(session.getClientData() != null ? session.getClientData().getGameVersion() : "1.21.40");
@@ -415,10 +465,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                 NeteaseExtension.LOG.info("[GeyserNetease] 资源包栈: " + sp.getResourcePacks());
                 session.sendUpstreamPacket(sp);
             }
-            case REFUSED -> session.disconnect("disconnectionScreen.resourcePack");
-            default -> session.disconnect("disconnectionScreen.resourcePack");
         }
-        return PacketSignal.HANDLED;
     }
 
     public PacketSignal handle(NetEaseJsonPacket p)  { return PacketSignal.HANDLED; }

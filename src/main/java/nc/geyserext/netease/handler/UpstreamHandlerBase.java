@@ -418,7 +418,13 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
 
         if (remainingSize <= GeyserResourcePack.CHUNK_SIZE && !packsToSend.isEmpty()) {
             sendPackDataInfo(packsToSend.pop());
+        } else if (remainingSize <= GeyserResourcePack.CHUNK_SIZE) {
+            onLastPackChunkSent();
         }
+    }
+
+    /** Called after the last chunk of the last queued pack went out. */
+    protected void onLastPackChunkSent() {
     }
 
     /** A patched copy of the pack to serve instead of the codec's bytes; null to serve the original. */

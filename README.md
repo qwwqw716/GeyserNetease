@@ -77,9 +77,9 @@ Geyser 2.12.x 自己只支持 Bedrock 26.40+（协议 2168+），没有 1.21.x �
 
 | 项 | 值 |
 |---|---|
-| 文件大小 | 3,126,537 字节（3,053 KB） |
+| 文件大小 | 3,127,462 字节（3,054 KB） |
 | 构建时间 | 2026-12-17（Geyser 2.12.1 移植） |
-| SHA256 | `04782d5112639970d7365cb94e56b3200abcf0cf36db5e2feeb484338eb01e79` |
+| SHA256 | `fa83d739000bd393fc1efa52b9e04370633da3973b481876ea67d63380a44b0d` |
 | 适配 Geyser | 2.12.1（构建与冒烟测试：Geyser Standalone 2.12.1 build #1325） |
 | 扩展版本 | 2.0.0 |
 | 包含修复 | 皮肤确认超时、`geyser:xxx` 提示、畸形包加固、独立网易 RakNet 端口、v898 codec、移除 ZLog |
@@ -255,7 +255,7 @@ GeyserNetease/
 ├── src/main/resources/{extension.yml,config.yml}
 ├── dist/
 │   └── GeyserNeteaseExtension.jar                  ★ 随源码提交的构建产物，可直接安装
-│                                                     SHA256 `04782d5112639970d7365cb94e56b3200abcf0cf36db5e2feeb484338eb01e79`
+│                                                     SHA256 `fa83d739000bd393fc1efa52b9e04370633da3973b481876ea67d63380a44b0d`
 ├── index.html / CNAME                              项目主页（GitHub Pages）
 ├── .gitignore / .gitattributes                     构建产物与换行符规则
 └── build.gradle.kts / settings.gradle.kts / gradlew*

@@ -77,9 +77,9 @@ Geyser 2.12.x 自己只支持 Bedrock 26.40+（协议 2168+），没有 1.21.x �
 
 | 项 | 值 |
 |---|---|
-| 文件大小 | 3,127,462 字节（3,054 KB） |
+| 文件大小 | 3128025 字节（3054 KB） |
 | 构建时间 | 2026-12-17（Geyser 2.12.1 移植） |
-| SHA256 | `fa83d739000bd393fc1efa52b9e04370633da3973b481876ea67d63380a44b0d` |
+| SHA256 | `b2c439c3b8dc4b0b019dfb9930abe3426a24d474c335045908124fc7e20482ba` |
 | 适配 Geyser | 2.12.1（构建与冒烟测试：Geyser Standalone 2.12.1 build #1325） |
 | 扩展版本 | 2.0.0 |
 | 包含修复 | 皮肤确认超时、`geyser:xxx` 提示、畸形包加固、独立网易 RakNet 端口、v898 codec、移除 ZLog |
@@ -255,7 +255,7 @@ GeyserNetease/
 ├── src/main/resources/{extension.yml,config.yml}
 ├── dist/
 │   └── GeyserNeteaseExtension.jar                  ★ 随源码提交的构建产物，可直接安装
-│                                                     SHA256 `fa83d739000bd393fc1efa52b9e04370633da3973b481876ea67d63380a44b0d`
+│                                                     SHA256 `b2c439c3b8dc4b0b019dfb9930abe3426a24d474c335045908124fc7e20482ba`
 ├── index.html / CNAME                              项目主页（GitHub Pages）
 ├── .gitignore / .gitattributes                     构建产物与换行符规则
 └── build.gradle.kts / settings.gradle.kts / gradlew*
@@ -293,3 +293,12 @@ MIT（见 [LICENSE](LICENSE)）。作者：EiluDick / ZDarkZ。
 - 上游：[LoHJG/GeyserNetease](https://github.com/LoHJG/GeyserNetease)、[DHY0627/GeyserNetease](https://github.com/DHY0627/GeyserNetease)（含 `2.11.3` 分支的早期移植）
 - [Celraw/GeyserNetease](https://github.com/Celraw/GeyserNetease) `geyser-2.12-compat`：Geyser 2.12 包结构变化、`HashAwareBlockRegistry`（哈希方块 ID 的 codec 注册表）
 - [Ray20123315/GeyserNetease](https://github.com/Ray20123315/GeyserNetease) `port/geyser-2.12.1`：Geyser 2.12.1 依赖版本与 `GameProtocol` 包路径
+
+## 中文昵称 / Java 用户名
+
+Java 版用户名只允许 `A-Z a-z 0-9 _`，最长 16 位。网易昵称里有中文等字符时，扩展会自动把进服用户名改成 `NE_<网易uid>`，以免被 Velocity/Paper 或名字过滤插件拒绝；本来就合法的昵称保持不变。
+
+| JVM 参数 | 默认 | 说明 |
+|---|---|---|
+| `-DGeyserNetease.NamePrefix=` | `NE_` | 改名前缀（只保留字母数字下划线） |
+| `-DGeyserNetease.NameMode=` | `auto` | `auto` 只改不合法的；`uid` 所有网易玩家都用前缀+uid；`keep` 不改 |

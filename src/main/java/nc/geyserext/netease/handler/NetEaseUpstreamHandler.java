@@ -181,6 +181,12 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
 
                 String xuid = String.valueOf(neteaseUid);
 
+                String javaName = toJavaSafeName(name, neteaseUid);
+                if (!javaName.equals(name)) {
+                    NeteaseExtension.LOG.info("[GeyserNetease] 网易昵称 \"" + name + "\" 含 Java 不允许的字符，进服用户名改为 " + javaName);
+                    name = javaName;
+                }
+
                 session.setAuthData(new AuthData(name, javaUuid, xuid, iat != null ? iat : -1, extra.minecraftId != null ? extra.minecraftId : ""));
                 session.setCertChainData(chain.getChain());
 
@@ -500,6 +506,24 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
             "\"SkinColor\":\"#0\",\"ArmSize\":\"wide\",\"PersonaPieces\":[],\"PieceTintColors\":[]}",
             BedrockClientData.class);
     }
+
+    /**
+     * Java 版用户名只允许 [A-Za-z0-9_] 且最长 16 位。网易昵称常含中文，直接转发会被
+     * Velocity/Paper 或名字过滤插件拒绝。合法则原样保留，否则换成 前缀+网易uid。
+     * 前缀用 -DGeyserNetease.NamePrefix=xxx 改（默认 NE_）；
+     * -DGeyserNetease.NameMode=keep 可关闭改名，=uid 则所有网易玩家都用 前缀+uid。
+     */
+    static String toJavaSafeName(String name, long uid) {
+        String mode = System.getProperty("GeyserNetease.NameMode", "auto").trim().toLowerCase();
+        if (mode.equals("keep")) return name;
+        boolean valid = name != null && name.matches("[A-Za-z0-9_]{3,16}");
+        if (valid && !mode.equals("uid")) return name;
+        String prefix = System.getProperty("GeyserNetease.NamePrefix", "NE_").replaceAll("[^A-Za-z0-9_]", "");
+        String n = prefix + Long.toString(Math.abs(uid));
+        if (n.length() > 16) n = n.substring(0, 16);
+        return n;
+    }
+
 
     private static UUID toStableUUID(String rawIdentity, long neteaseUid) {
         if (rawIdentity != null && !rawIdentity.isEmpty()) {

@@ -131,6 +131,9 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
 
     @Override
     public void onDisconnect(CharSequence reason) {
+        try {
+            if (this.session.getUpstream() instanceof nc.geyserext.netease.session.SpoofedUpstream su) su.dumpRecent(reason);
+        } catch (Throwable ignored) { }
         if (BedrockDisconnectReasons.CLOSED.contentEquals(reason)) {
             this.session.getUpstream().getSession().setDisconnectReason(GeyserLocale.getLocaleStringLog("geyser.network.disconnect.closed_by_remote_peer"));
         } else if (BedrockDisconnectReasons.TIMEOUT.contentEquals(reason)) {

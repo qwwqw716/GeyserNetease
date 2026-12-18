@@ -295,7 +295,7 @@ public class SpoofedUpstream extends UpstreamSession {
      * like UpdateBlockPacket. Otherwise the NetEase client gets an ID it does not know.
      * -DGeyserNetease.HashParticles=false turns this off.
      */
-    private static final boolean HASH_PARTICLES = Boolean.parseBoolean(System.getProperty("GeyserNetease.HashParticles", "true"));
+    private static final boolean HASH_PARTICLES = Boolean.parseBoolean(System.getProperty("GeyserNetease.HashParticles", "false"));
     private static final Set<String> BLOCK_SOUNDS = Set.of("BREAK", "PLACE", "HIT", "LAND", "STEP", "ITEM_USE_ON", "BREAK_BLOCK", "HEAVY_STEP");
 
     private int hashRuntimeId(int id) {
@@ -431,7 +431,7 @@ public class SpoofedUpstream extends UpstreamSession {
      * (minecraft:friction_modifier, minecraft:bounciness, minecraft:air_drag_modifier). Keep only attributes the
      * client has. -DGeyserNetease.AttrFilter=false sends everything.
      */
-    private static final boolean ATTR_FILTER = Boolean.parseBoolean(System.getProperty("GeyserNetease.AttrFilter", "true"));
+    private static final boolean ATTR_FILTER = Boolean.parseBoolean(System.getProperty("GeyserNetease.AttrFilter", "false"));
     private static final Set<String> CLIENT_ATTRIBUTES = Set.of(
         "minecraft:health", "minecraft:absorption", "minecraft:movement", "minecraft:underwater_movement",
         "minecraft:lava_movement", "minecraft:follow_range", "minecraft:knockback_resistance", "minecraft:attack_damage",

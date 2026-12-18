@@ -50,6 +50,17 @@ public class SpoofedUpstream extends UpstreamSession {
     /** 已经警告过的“当前 codec 不认识的包类型”，避免同类包把日志刷爆。 */
     private final Set<Class<?>> unknownPacketWarned = new HashSet<>();
 
+    /**
+     * 玩家列表去重：HyperZoneLogin 之类的登录插件会在登录后改掉 Java UUID，服务器再用新 UUID 发本人的
+     * PlayerInfo，Geyser 认不出是自己，就多加一个同名条目（列表里出现两个自己）。这里记住本人在 Bedrock
+     * 玩家列表里的 UUID 和名字，丢掉“同名但 UUID 不同”的条目。-DGeyserNetease.DedupSelfTab=false 关闭。
+     */
+    private static final boolean DEDUP_SELF_TAB =
+        !"false".equalsIgnoreCase(System.getProperty("GeyserNetease.DedupSelfTab", "true"));
+    private volatile UUID selfTabUuid;
+    private final Set<String> selfNames = new HashSet<>();
+    private boolean dedupLogged;
+
     public SpoofedUpstream(UpstreamSession real, BedrockServerSession s,
             int[] rt, boolean[] hv, boolean hashing, long neteaseUid, int spoofedProtocol,
             org.cloudburstmc.protocol.common.DefinitionRegistry<BlockDefinition> hashAwareBlocks) {
@@ -75,6 +86,7 @@ public class SpoofedUpstream extends UpstreamSession {
     @Override public void sendPacket(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
         if (dropGeyserUiText(p)) return;
+        if (dedupSelfTab(p)) return;
         stripGeyserCommands(p);
         real.sendPacket(rewrite(p));
         hook(p, false);
@@ -82,6 +94,7 @@ public class SpoofedUpstream extends UpstreamSession {
     @Override public void sendPacketImmediately(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
         if (dropGeyserUiText(p)) return;
+        if (dedupSelfTab(p)) return;
         stripGeyserCommands(p);
         real.sendPacketImmediately(rewrite(p));
         hook(p, true);
@@ -128,6 +141,47 @@ public class SpoofedUpstream extends UpstreamSession {
         CharSequence message = text.getMessage();
         if (message == null || !message.toString().startsWith(GEYSER_UI_TEXT_PREFIX)) return false;
         return true;
+    }
+
+    public void setSelf(UUID tabUuid, String name) {
+        this.selfTabUuid = tabUuid;
+        if (name != null && !name.isEmpty()) synchronized (selfNames) { selfNames.add(name.toLowerCase(Locale.ROOT)); }
+    }
+
+    /** @return true 表示整个包都被去重掉了，不再发送。 */
+    private boolean dedupSelfTab(BedrockPacket p) {
+        if (!DEDUP_SELF_TAB || !(p instanceof PlayerListPacket pl) || pl.getAction() != PlayerListPacket.Action.ADD) return false;
+        UUID self = selfTabUuid;
+        if (self == null) return false;
+        try {
+            List<PlayerListPacket.Entry> entries = pl.getEntries();
+            synchronized (selfNames) {
+                for (PlayerListPacket.Entry e : entries) {
+                    if (self.equals(e.getUuid()) && e.getName() != null && !e.getName().isEmpty()) {
+                        selfNames.add(e.getName().toLowerCase(Locale.ROOT));
+                    }
+                }
+                List<PlayerListPacket.Entry> dup = new ArrayList<>();
+                for (PlayerListPacket.Entry e : entries) {
+                    if (e.getUuid() != null && !self.equals(e.getUuid()) && e.getName() != null
+                            && selfNames.contains(e.getName().toLowerCase(Locale.ROOT))) {
+                        dup.add(e);
+                    }
+                }
+                if (dup.isEmpty()) return false;
+                if (!dedupLogged) {
+                    dedupLogged = true;
+                    NeteaseExtension.LOG.info("[netease] 玩家列表去重：丢掉与本人同名的条目 " + dup.get(0).getName()
+                        + "（UUID " + dup.get(0).getUuid() + "，本人 " + self + "）");
+                }
+                if (dup.size() == entries.size()) return true;
+                entries.removeAll(dup);
+                return false;
+            }
+        } catch (Throwable t) {
+            // 列表不可改等情况：原样发送，绝不吞包
+            return false;
+        }
     }
 
     public void setItemRemap(nc.geyserext.netease.item.NeteaseItemRemap remap) { this.itemRemap = remap; }

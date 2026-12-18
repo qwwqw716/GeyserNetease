@@ -308,6 +308,7 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
                 patched ? new nc.geyserext.netease.util.HashAwareBlockRegistry(byHash, blockMappings) : null);
             java.lang.reflect.Field upF = org.geysermc.geyser.session.GeyserSession.class.getDeclaredField("upstream");
             upF.setAccessible(true); upF.set(session, spoofed);
+            if (session.getAuthData() != null) spoofed.setSelf(session.getAuthData().uuid(), session.getAuthData().name());
         } catch (Exception e) { NeteaseExtension.LOG.error("SpoofedUpstream inject failed: " + e.getMessage()); spoofed = null; }
         installItemRemap(spoofed, patched);
 

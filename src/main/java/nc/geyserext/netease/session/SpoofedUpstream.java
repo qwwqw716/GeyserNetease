@@ -139,6 +139,7 @@ public class SpoofedUpstream extends UpstreamSession {
     private BedrockPacket rewrite(BedrockPacket p) {
         nc.geyserext.netease.item.NeteaseItemRemap remap = this.itemRemap;
         if (remap != null) rewriteItems(p, remap);
+        filterAttributes(p);
         if (!hashing) return p;
         if (p instanceof UpdateBlockPacket ub) ub.setDefinition(wrapDef(ub.getDefinition()));
         else if (p instanceof LevelEventPacket le) rewriteLevelEvent(le);
@@ -390,6 +391,11 @@ public class SpoofedUpstream extends UpstreamSession {
             if (p instanceof EntityEventPacket e) return "#" + e.getRuntimeEntityId() + " " + e.getType();
             if (p instanceof UpdateBlockPacket u) return u.getBlockPosition() + " " + (u.getDefinition() == null ? "?" : u.getDefinition().getRuntimeId());
             if (p instanceof TextPacket t) return String.valueOf(t.getType());
+            if (p instanceof UpdateAttributesPacket u) {
+                StringBuilder b = new StringBuilder("#" + u.getRuntimeEntityId());
+                for (var a : u.getAttributes()) b.append(' ').append(a.getName()).append('=').append(a.getValue());
+                return b.toString();
+            }
         } catch (Throwable ignored) { }
         return "";
     }
@@ -418,6 +424,34 @@ public class SpoofedUpstream extends UpstreamSession {
         }
         NeteaseExtension.LOG.info(sb.toString());
         recent.clear();
+    }
+
+    /**
+     * r18: Geyser for Java 26.x sends entity attributes the NetEase 1.21.130 client does not know
+     * (minecraft:friction_modifier, minecraft:bounciness, minecraft:air_drag_modifier). Keep only attributes the
+     * client has. -DGeyserNetease.AttrFilter=false sends everything.
+     */
+    private static final boolean ATTR_FILTER = Boolean.parseBoolean(System.getProperty("GeyserNetease.AttrFilter", "true"));
+    private static final Set<String> CLIENT_ATTRIBUTES = Set.of(
+        "minecraft:health", "minecraft:absorption", "minecraft:movement", "minecraft:underwater_movement",
+        "minecraft:lava_movement", "minecraft:follow_range", "minecraft:knockback_resistance", "minecraft:attack_damage",
+        "minecraft:luck", "minecraft:fall_damage", "minecraft:jump_strength", "minecraft:horse.jump_strength",
+        "minecraft:player.hunger", "minecraft:player.saturation", "minecraft:player.exhaustion",
+        "minecraft:player.level", "minecraft:player.experience", "minecraft:zombie.spawn_reinforcements");
+    private static final Set<String> ATTR_WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static void filterAttributes(BedrockPacket p) {
+        if (!ATTR_FILTER) return;
+        List<org.cloudburstmc.protocol.bedrock.data.AttributeData> list;
+        if (p instanceof UpdateAttributesPacket u) list = u.getAttributes();
+        else if (p instanceof AddEntityPacket a) list = a.getAttributes();
+        else return;
+        if (list == null || list.isEmpty()) return;
+        list.removeIf(a -> {
+            if (a.getName() == null || CLIENT_ATTRIBUTES.contains(a.getName())) return false;
+            if (ATTR_WARNED.add(a.getName())) NeteaseExtension.LOG.info("[GeyserNetease] 去掉网易客户端没有的实体属性 " + a.getName());
+            return true;
+        });
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

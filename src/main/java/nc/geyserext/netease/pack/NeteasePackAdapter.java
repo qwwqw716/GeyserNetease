@@ -34,6 +34,22 @@ public final class NeteasePackAdapter {
     public static final java.util.List<String> SKIP = java.util.Arrays.stream(System.getProperty("GeyserNetease.PackSkip", "").split(","))
             .map(String::trim).map(String::toLowerCase).filter(x -> !x.isEmpty()).toList();
 
+    /**
+     * Packs whose ui/ folder is dropped for NetEase clients (-DGeyserNetease.PackStripUi, comma-separated UUID
+     * prefixes; "all" = every pack, "none" = keep). NetEase's HUD/scoreboard JSON UI differs from vanilla, and
+     * overrides written for vanilla (Geyser's integrated pack edits hud_screen/scoreboards) break the sidebar
+     * and boss bar there. Default: Geyser's integrated pack only.
+     */
+    public static final String STRIP_UI_RAW = System.getProperty("GeyserNetease.PackStripUi", "2254393d").trim().toLowerCase(Locale.ROOT);
+
+    static boolean stripUi(String id) {
+        if (STRIP_UI_RAW.isEmpty() || STRIP_UI_RAW.equals("none") || STRIP_UI_RAW.equals("false")) return false;
+        if (STRIP_UI_RAW.equals("all")) return true;
+        String s = id.toLowerCase(Locale.ROOT);
+        for (String p : STRIP_UI_RAW.split(",")) { p = p.trim(); if (!p.isEmpty() && s.startsWith(p)) return true; }
+        return false;
+    }
+
     public static boolean skipped(java.util.UUID id) {
         String s = id.toString().toLowerCase();
         for (String p : SKIP) if (s.startsWith(p)) return true;
@@ -68,9 +84,9 @@ public final class NeteasePackAdapter {
         PackCodec codec = holder.codec();
         String key;
         try {
-            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client) + "_b" + BUMP;
+            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW;
         } catch (Throwable t) {
-            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client) + "_b" + BUMP;
+            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW;
         }
         Patched cached = CACHE.get(key);
         if (cached != null) return cached;
@@ -129,6 +145,22 @@ public final class NeteasePackAdapter {
         String root = "";
         for (String n : files.keySet()) {
             if (n.matches("[^/]+/manifest\\.json") && !files.containsKey("manifest.json")) { root = n.substring(0, n.indexOf('/') + 1); break; }
+        }
+
+        // 0) UI overrides: vanilla JSON UI edits break NetEase's own HUD (scoreboard sidebar, boss bar)
+        {
+            List<String> ui = new ArrayList<>();
+            for (String n : files.keySet()) if (n.startsWith(root + "ui/") && !n.equals(root + "ui/")) ui.add(n);
+            if (!ui.isEmpty()) {
+                if (stripUi(id)) {
+                    for (String n : ui) files.remove(n);
+                    files.remove(root + "ui/");
+                    changed = true;
+                    NeteaseExtension.LOG.info("[GeyserNetease] 资源包适配 " + id + ": 去掉 " + ui.size() + " 个 ui/ 界面文件（网易 HUD 与原版不同，PackStripUi）");
+                } else {
+                    NeteaseExtension.LOG.info("[GeyserNetease] 资源包 " + id + " 含 " + ui.size() + " 个 ui/ 界面文件；若网易端计分板/Boss 栏异常，可加入 -DGeyserNetease.PackStripUi");
+                }
+            }
         }
 
         // 1) shorten long paths (NetEase/Bedrock rejects packs with paths over ~80 characters)

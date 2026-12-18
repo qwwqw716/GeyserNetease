@@ -74,6 +74,7 @@ public class SpoofedUpstream extends UpstreamSession {
     @Override public boolean isClosed() { return real.isClosed(); }
     @Override public void sendPacket(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
+        if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
         real.sendPacket(rewrite(p));
@@ -81,6 +82,7 @@ public class SpoofedUpstream extends UpstreamSession {
     }
     @Override public void sendPacketImmediately(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
+        if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
         real.sendPacketImmediately(rewrite(p));
@@ -137,6 +139,8 @@ public class SpoofedUpstream extends UpstreamSession {
         if (remap != null) rewriteItems(p, remap);
         if (!hashing) return p;
         if (p instanceof UpdateBlockPacket ub) ub.setDefinition(wrapDef(ub.getDefinition()));
+        else if (p instanceof LevelEventPacket le) rewriteLevelEvent(le);
+        else if (p instanceof LevelSoundEventPacket ls) rewriteLevelSound(ls);
         else if (p instanceof StartGamePacket sg) {
             rewriteStartGame(sg);
             if (hashAwareBlocks != null) {
@@ -280,6 +284,86 @@ public class SpoofedUpstream extends UpstreamSession {
         }
         pal.clear();
         sorted.values().forEach(pal::add);
+    }
+
+    /**
+     * r16: with hashed block IDs, block runtime IDs carried inside LevelEvent data (destroy / break / crack
+     * particles) and LevelSoundEvent extraData (break, place, hit, step, land sounds) must be hashed too,
+     * like UpdateBlockPacket. Otherwise the NetEase client gets an ID it does not know.
+     * -DGeyserNetease.HashParticles=false turns this off.
+     */
+    private static final boolean HASH_PARTICLES = Boolean.parseBoolean(System.getProperty("GeyserNetease.HashParticles", "true"));
+    private static final Set<String> BLOCK_SOUNDS = Set.of("BREAK", "PLACE", "HIT", "LAND", "STEP", "ITEM_USE_ON", "BREAK_BLOCK", "HEAVY_STEP");
+
+    private int hashRuntimeId(int id) {
+        if (id >= 0 && id < hValid.length && hValid[id]) return rtToHash[id];
+        return id;
+    }
+
+    private void rewriteLevelEvent(LevelEventPacket le) {
+        if (!HASH_PARTICLES || !(le.getType() instanceof org.cloudburstmc.protocol.bedrock.data.LevelEvent type)) return;
+        String n = type.name();
+        if (n.startsWith("PARTICLE_DESTROY_BLOCK") || n.startsWith("PARTICLE_BREAK_BLOCK_")) {
+            le.setData(hashRuntimeId(le.getData()));
+        } else if (type == org.cloudburstmc.protocol.bedrock.data.LevelEvent.PARTICLE_CRACK_BLOCK) {
+            // data = runtimeId | (face << 24); a 32-bit hash does not fit next to the face, so send the hash alone.
+            le.setData(hashRuntimeId(le.getData() & 0xFFFFFF));
+        }
+    }
+
+    private void rewriteLevelSound(LevelSoundEventPacket ls) {
+        if (!HASH_PARTICLES || ls.getSound() == null || !BLOCK_SOUNDS.contains(ls.getSound().name())) return;
+        ls.setExtraData(hashRuntimeId(ls.getExtraData()));
+    }
+
+    /**
+     * r16 diagnostics for dropped-item crashes: -DGeyserNetease.ItemEntityMode=
+     * normal (default) | log (log every AddItemEntity) | plain (send items without NBT / can-place / can-break)
+     * | nometa (send item entities with empty entity data) | drop (do not send item entities at all).
+     */
+    private static final String ITEM_ENTITY_MODE = System.getProperty("GeyserNetease.ItemEntityMode", "normal").toLowerCase(Locale.ROOT);
+
+    /**
+     * r16: NetEase clients crash when an item is picked up right after it spawns (TakeItemEntity for a freshly
+     * added item entity). -DGeyserNetease.TakeItemMode=normal | log | drop (default drop: skip the pickup
+     * animation packet; RemoveEntity still removes the item and the inventory update still arrives).
+     */
+    private static final String TAKE_ITEM_MODE = System.getProperty("GeyserNetease.TakeItemMode", "drop").toLowerCase(Locale.ROOT);
+
+    private boolean itemEntityFilter(BedrockPacket p) {
+        if (p instanceof TakeItemEntityPacket take) {
+            if ("normal".equals(TAKE_ITEM_MODE)) return false;
+            if ("log".equals(TAKE_ITEM_MODE)) {
+                NeteaseExtension.LOG.info("[GeyserNetease] 拾取 item#" + take.getItemRuntimeEntityId() + " by#" + take.getRuntimeEntityId());
+                return false;
+            }
+            return true;
+        }
+        if (!(p instanceof AddItemEntityPacket ai) || "normal".equals(ITEM_ENTITY_MODE)) return false;
+        if ("drop".equals(ITEM_ENTITY_MODE)) return true;
+        var item = ai.getItemInHand();
+        if (item != null && "plain".equals(ITEM_ENTITY_MODE)) {
+            ai.setItemInHand(item.toBuilder().tag(null).canPlace(new String[0]).canBreak(new String[0]).blockingTicks(0).build());
+        } else if ("nometa".equals(ITEM_ENTITY_MODE)) {
+            ai.getMetadata().clear();
+        }
+        try {
+            item = ai.getItemInHand();
+            var def = item == null ? null : item.getDefinition();
+            var remap = this.itemRemap;
+            var client = remap != null && item != null ? remap.toClient(item) : item;
+            NeteaseExtension.LOG.info("[GeyserNetease] 掉落物 #" + ai.getRuntimeEntityId() + " " + (def == null ? "null" : def.getIdentifier())
+                + " proxyId=" + (def == null ? -1 : def.getRuntimeId())
+                + " clientId=" + (client == null || client.getDefinition() == null ? -1 : client.getDefinition().getRuntimeId())
+                + " clientIdent=" + (client == null || client.getDefinition() == null ? "null" : client.getDefinition().getIdentifier())
+                + " count=" + (item == null ? 0 : item.getCount()) + " damage=" + (item == null ? 0 : item.getDamage())
+                + " block=" + (client == null || client.getBlockDefinition() == null ? "null" : client.getBlockDefinition().getRuntimeId())
+                + " nbt=" + (item == null || item.getTag() == null ? "null" : item.getTag().keySet())
+                + " meta=" + ai.getMetadata().keySet() + " mode=" + ITEM_ENTITY_MODE);
+        } catch (Throwable t) {
+            NeteaseExtension.LOG.warning("[GeyserNetease] 掉落物日志失败: " + t);
+        }
+        return false;
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

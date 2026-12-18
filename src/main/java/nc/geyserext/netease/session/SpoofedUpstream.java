@@ -74,19 +74,15 @@ public class SpoofedUpstream extends UpstreamSession {
     @Override public boolean isClosed() { return real.isClosed(); }
     @Override public void sendPacket(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
-        if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
-        record(p);
         real.sendPacket(rewrite(p));
         hook(p, false);
     }
     @Override public void sendPacketImmediately(BedrockPacket p) {
         if (skipUnknownPacket(p)) return;
-        if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
-        record(p);
         real.sendPacketImmediately(rewrite(p));
         hook(p, true);
     }
@@ -139,11 +135,8 @@ public class SpoofedUpstream extends UpstreamSession {
     private BedrockPacket rewrite(BedrockPacket p) {
         nc.geyserext.netease.item.NeteaseItemRemap remap = this.itemRemap;
         if (remap != null) rewriteItems(p, remap);
-        filterAttributes(p);
         if (!hashing) return p;
         if (p instanceof UpdateBlockPacket ub) ub.setDefinition(wrapDef(ub.getDefinition()));
-        else if (p instanceof LevelEventPacket le) rewriteLevelEvent(le);
-        else if (p instanceof LevelSoundEventPacket ls) rewriteLevelSound(ls);
         else if (p instanceof StartGamePacket sg) {
             rewriteStartGame(sg);
             if (hashAwareBlocks != null) {
@@ -287,183 +280,6 @@ public class SpoofedUpstream extends UpstreamSession {
         }
         pal.clear();
         sorted.values().forEach(pal::add);
-    }
-
-    /**
-     * r16: with hashed block IDs, block runtime IDs carried inside LevelEvent data (destroy / break / crack
-     * particles) and LevelSoundEvent extraData (break, place, hit, step, land sounds) must be hashed too,
-     * like UpdateBlockPacket. Otherwise the NetEase client gets an ID it does not know.
-     * -DGeyserNetease.HashParticles=false turns this off.
-     */
-    private static final boolean HASH_PARTICLES = Boolean.parseBoolean(System.getProperty("GeyserNetease.HashParticles", "false"));
-    private static final Set<String> BLOCK_SOUNDS = Set.of("BREAK", "PLACE", "HIT", "LAND", "STEP", "ITEM_USE_ON", "BREAK_BLOCK", "HEAVY_STEP");
-
-    private int hashRuntimeId(int id) {
-        if (id >= 0 && id < hValid.length && hValid[id]) return rtToHash[id];
-        return id;
-    }
-
-    private void rewriteLevelEvent(LevelEventPacket le) {
-        if (!HASH_PARTICLES || !(le.getType() instanceof org.cloudburstmc.protocol.bedrock.data.LevelEvent type)) return;
-        String n = type.name();
-        if (n.startsWith("PARTICLE_DESTROY_BLOCK") || n.startsWith("PARTICLE_BREAK_BLOCK_")) {
-            le.setData(hashRuntimeId(le.getData()));
-        } else if (type == org.cloudburstmc.protocol.bedrock.data.LevelEvent.PARTICLE_CRACK_BLOCK) {
-            // data = runtimeId | (face << 24); a 32-bit hash does not fit next to the face, so send the hash alone.
-            le.setData(hashRuntimeId(le.getData() & 0xFFFFFF));
-        }
-    }
-
-    private void rewriteLevelSound(LevelSoundEventPacket ls) {
-        if (!HASH_PARTICLES || ls.getSound() == null || !BLOCK_SOUNDS.contains(ls.getSound().name())) return;
-        ls.setExtraData(hashRuntimeId(ls.getExtraData()));
-    }
-
-    /**
-     * r16 diagnostics for dropped-item crashes: -DGeyserNetease.ItemEntityMode=
-     * normal (default) | log (log every AddItemEntity) | plain (send items without NBT / can-place / can-break)
-     * | nometa (send item entities with empty entity data) | drop (do not send item entities at all).
-     */
-    private static final String ITEM_ENTITY_MODE = System.getProperty("GeyserNetease.ItemEntityMode", "normal").toLowerCase(Locale.ROOT);
-
-    /**
-     * r16: NetEase clients crash when an item is picked up right after it spawns (TakeItemEntity for a freshly
-     * added item entity). -DGeyserNetease.TakeItemMode=normal | log | drop (default drop: skip the pickup
-     * animation packet; RemoveEntity still removes the item and the inventory update still arrives).
-     */
-    private static final String TAKE_ITEM_MODE = System.getProperty("GeyserNetease.TakeItemMode", "drop").toLowerCase(Locale.ROOT);
-
-    private boolean itemEntityFilter(BedrockPacket p) {
-        if (p instanceof TakeItemEntityPacket take) {
-            if ("normal".equals(TAKE_ITEM_MODE)) return false;
-            if ("log".equals(TAKE_ITEM_MODE)) {
-                NeteaseExtension.LOG.info("[GeyserNetease] 拾取 item#" + take.getItemRuntimeEntityId() + " by#" + take.getRuntimeEntityId());
-                return false;
-            }
-            return true;
-        }
-        if (!(p instanceof AddItemEntityPacket ai) || "normal".equals(ITEM_ENTITY_MODE)) return false;
-        if ("drop".equals(ITEM_ENTITY_MODE)) return true;
-        var item = ai.getItemInHand();
-        if (item != null && "plain".equals(ITEM_ENTITY_MODE)) {
-            ai.setItemInHand(item.toBuilder().tag(null).canPlace(new String[0]).canBreak(new String[0]).blockingTicks(0).build());
-        } else if ("nometa".equals(ITEM_ENTITY_MODE)) {
-            ai.getMetadata().clear();
-        }
-        try {
-            item = ai.getItemInHand();
-            var def = item == null ? null : item.getDefinition();
-            var remap = this.itemRemap;
-            var client = remap != null && item != null ? remap.toClient(item) : item;
-            NeteaseExtension.LOG.info("[GeyserNetease] 掉落物 #" + ai.getRuntimeEntityId() + " " + (def == null ? "null" : def.getIdentifier())
-                + " proxyId=" + (def == null ? -1 : def.getRuntimeId())
-                + " clientId=" + (client == null || client.getDefinition() == null ? -1 : client.getDefinition().getRuntimeId())
-                + " clientIdent=" + (client == null || client.getDefinition() == null ? "null" : client.getDefinition().getIdentifier())
-                + " count=" + (item == null ? 0 : item.getCount()) + " damage=" + (item == null ? 0 : item.getDamage())
-                + " block=" + (client == null || client.getBlockDefinition() == null ? "null" : client.getBlockDefinition().getRuntimeId())
-                + " nbt=" + (item == null || item.getTag() == null ? "null" : item.getTag().keySet())
-                + " meta=" + ai.getMetadata().keySet() + " mode=" + ITEM_ENTITY_MODE);
-        } catch (Throwable t) {
-            NeteaseExtension.LOG.warning("[GeyserNetease] 掉落物日志失败: " + t);
-        }
-        return false;
-    }
-
-    /**
-     * r17: keep the last outgoing packets (consecutive packets of one type folded into one line) and print them
-     * when the client drops, to find what the NetEase client crashed on. -DGeyserNetease.DumpOnDisconnect=N
-     * (lines kept, default 60, 0 = off).
-     */
-    private static final int DUMP_LINES = Integer.getInteger("GeyserNetease.DumpOnDisconnect", 60);
-    private final ArrayDeque<String[]> recent = new ArrayDeque<>();
-    private int recentRepeat;
-
-    private static String detail(BedrockPacket p) {
-        try {
-            if (p instanceof AddItemEntityPacket a) return "#" + a.getRuntimeEntityId() + " " + (a.getItemInHand() == null || a.getItemInHand().getDefinition() == null ? "?" : a.getItemInHand().getDefinition().getIdentifier());
-            if (p instanceof AddEntityPacket a) return "#" + a.getRuntimeEntityId() + " " + a.getIdentifier();
-            if (p instanceof RemoveEntityPacket r) return "#" + r.getUniqueEntityId();
-            if (p instanceof TakeItemEntityPacket t) return "item#" + t.getItemRuntimeEntityId();
-            if (p instanceof SetEntityDataPacket d) return "#" + d.getRuntimeEntityId() + " " + d.getMetadata().keySet();
-            if (p instanceof InventorySlotPacket i) return "c" + i.getContainerId() + " s" + i.getSlot() + " " + (i.getItem() == null || i.getItem().getDefinition() == null ? "?" : i.getItem().getDefinition().getIdentifier() + "x" + i.getItem().getCount());
-            if (p instanceof LevelEventPacket l) return String.valueOf(l.getType()) + " " + l.getData();
-            if (p instanceof LevelSoundEventPacket l) return l.getSound() + " " + l.getExtraData();
-            if (p instanceof EntityEventPacket e) return "#" + e.getRuntimeEntityId() + " " + e.getType();
-            if (p instanceof UpdateBlockPacket u) return u.getBlockPosition() + " " + (u.getDefinition() == null ? "?" : u.getDefinition().getRuntimeId());
-            if (p instanceof TextPacket t) return String.valueOf(t.getType());
-            if (p instanceof UpdateAttributesPacket u) {
-                StringBuilder b = new StringBuilder("#" + u.getRuntimeEntityId());
-                for (var a : u.getAttributes()) b.append(' ').append(a.getName()).append('=').append(a.getValue());
-                return b.toString();
-            }
-        } catch (Throwable ignored) { }
-        return "";
-    }
-
-    private synchronized void record(BedrockPacket p) {
-        if (DUMP_LINES <= 0) return;
-        String name = p.getClass().getSimpleName();
-        String d = detail(p);
-        String[] last = recent.peekLast();
-        if (last != null && last[1].equals(name) && d.isEmpty() && last[2].isEmpty()) {
-            last[3] = String.valueOf(Integer.parseInt(last[3]) + 1);
-            return;
-        }
-        recent.addLast(new String[]{String.valueOf(System.currentTimeMillis()), name, d, "1"});
-        while (recent.size() > DUMP_LINES) recent.removeFirst();
-    }
-
-    public synchronized void dumpRecent(CharSequence reason) {
-        if (DUMP_LINES <= 0 || recent.isEmpty()) return;
-        long end = System.currentTimeMillis();
-        StringBuilder sb = new StringBuilder("[GeyserNetease] 客户端断开（" + reason + "），断开前最后发出的包（毫秒为距断开时间）：");
-        for (String[] r : recent) {
-            sb.append("\n  -").append(end - Long.parseLong(r[0])).append("ms ").append(r[1]);
-            if (!r[2].isEmpty()) sb.append(' ').append(r[2]);
-            if (!"1".equals(r[3])) sb.append(" x").append(r[3]);
-        }
-        NeteaseExtension.LOG.info(sb.toString());
-        recent.clear();
-    }
-
-    /**
-     * r18: Geyser for Java 26.x sends entity attributes the NetEase 1.21.130 client does not know
-     * (minecraft:friction_modifier, minecraft:bounciness, minecraft:air_drag_modifier). Keep only attributes the
-     * client has. -DGeyserNetease.AttrFilter=false sends everything.
-     */
-    private static final boolean ATTR_FILTER = Boolean.parseBoolean(System.getProperty("GeyserNetease.AttrFilter", "false"));
-    private static final Set<String> CLIENT_ATTRIBUTES = Set.of(
-        "minecraft:health", "minecraft:absorption", "minecraft:movement", "minecraft:underwater_movement",
-        "minecraft:lava_movement", "minecraft:follow_range", "minecraft:knockback_resistance", "minecraft:attack_damage",
-        "minecraft:luck", "minecraft:fall_damage", "minecraft:jump_strength", "minecraft:horse.jump_strength",
-        "minecraft:player.hunger", "minecraft:player.saturation", "minecraft:player.exhaustion",
-        "minecraft:player.level", "minecraft:player.experience", "minecraft:zombie.spawn_reinforcements");
-    private static final Set<String> ATTR_WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    private static void filterAttributes(BedrockPacket p) {
-        if (!ATTR_FILTER) return;
-        List<org.cloudburstmc.protocol.bedrock.data.AttributeData> list;
-        if (p instanceof UpdateAttributesPacket u) list = u.getAttributes();
-        else if (p instanceof AddEntityPacket a) list = a.getAttributes();
-        else return;
-        if (list == null || list.isEmpty()) return;
-        try {
-            boolean drop = false;
-            for (org.cloudburstmc.protocol.bedrock.data.AttributeData a : list) {
-                if (a.getName() != null && !CLIENT_ATTRIBUTES.contains(a.getName())) { drop = true; break; }
-            }
-            if (!drop) return;
-            // r19: Geyser often passes immutable lists (Collections.singletonList), so build a new list instead of removeIf.
-            List<org.cloudburstmc.protocol.bedrock.data.AttributeData> kept = new java.util.ArrayList<>(list.size());
-            for (org.cloudburstmc.protocol.bedrock.data.AttributeData a : list) {
-                if (a.getName() == null || CLIENT_ATTRIBUTES.contains(a.getName())) { kept.add(a); continue; }
-                if (ATTR_WARNED.add(a.getName())) NeteaseExtension.LOG.info("[GeyserNetease] 去掉网易客户端没有的实体属性 " + a.getName());
-            }
-            if (p instanceof UpdateAttributesPacket u) u.setAttributes(kept);
-            else ((AddEntityPacket) p).setAttributes(kept);
-        } catch (Throwable t) {
-            NeteaseExtension.LOG.warning("[GeyserNetease] AttrFilter 出错，原样发送: " + t);
-        }
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

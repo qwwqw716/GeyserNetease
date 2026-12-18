@@ -60,6 +60,11 @@ public class NeteaseServerInitializer extends RakServerInitializer {
         // NetEase sends the merged (v3) packet header on RakNet v8, where vanilla would use the split format.
         if (isNetEase(c)) {
             c.pipeline().addLast(BedrockPacketCodec.NAME, new BedrockPacketCodec_v3());
+            if (nc.geyserext.netease.netty.NeteaseBatchLimiter.LIMIT > 0) {
+                // between the batch encoder and the packet codec: sees encoded packets before they are batched
+                c.pipeline().addBefore(BedrockPacketCodec.NAME, nc.geyserext.netease.netty.NeteaseBatchLimiter.NAME,
+                    new nc.geyserext.netease.netty.NeteaseBatchLimiter());
+            }
             return;
         }
         super.initPacketCodec(c);

@@ -447,11 +447,23 @@ public class SpoofedUpstream extends UpstreamSession {
         else if (p instanceof AddEntityPacket a) list = a.getAttributes();
         else return;
         if (list == null || list.isEmpty()) return;
-        list.removeIf(a -> {
-            if (a.getName() == null || CLIENT_ATTRIBUTES.contains(a.getName())) return false;
-            if (ATTR_WARNED.add(a.getName())) NeteaseExtension.LOG.info("[GeyserNetease] 去掉网易客户端没有的实体属性 " + a.getName());
-            return true;
-        });
+        try {
+            boolean drop = false;
+            for (org.cloudburstmc.protocol.bedrock.data.AttributeData a : list) {
+                if (a.getName() != null && !CLIENT_ATTRIBUTES.contains(a.getName())) { drop = true; break; }
+            }
+            if (!drop) return;
+            // r19: Geyser often passes immutable lists (Collections.singletonList), so build a new list instead of removeIf.
+            List<org.cloudburstmc.protocol.bedrock.data.AttributeData> kept = new java.util.ArrayList<>(list.size());
+            for (org.cloudburstmc.protocol.bedrock.data.AttributeData a : list) {
+                if (a.getName() == null || CLIENT_ATTRIBUTES.contains(a.getName())) { kept.add(a); continue; }
+                if (ATTR_WARNED.add(a.getName())) NeteaseExtension.LOG.info("[GeyserNetease] 去掉网易客户端没有的实体属性 " + a.getName());
+            }
+            if (p instanceof UpdateAttributesPacket u) u.setAttributes(kept);
+            else ((AddEntityPacket) p).setAttributes(kept);
+        } catch (Throwable t) {
+            NeteaseExtension.LOG.warning("[GeyserNetease] AttrFilter 出错，原样发送: " + t);
+        }
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

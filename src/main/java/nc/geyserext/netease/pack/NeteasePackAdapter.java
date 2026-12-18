@@ -42,6 +42,25 @@ public final class NeteasePackAdapter {
      */
     public static final String STRIP_UI_RAW = System.getProperty("GeyserNetease.PackStripUi", "2254393d").trim().toLowerCase(Locale.ROOT);
 
+    /**
+     * Extra files to drop for NetEase clients: comma-separated "uuidPrefix:pathPrefix" (path inside the pack,
+     * e.g. "33373de8:textures/ui/boss" or "*:textures/ui/boss_bar"). -DGeyserNetease.PackStripPaths
+     */
+    public static final String STRIP_PATHS_RAW = System.getProperty("GeyserNetease.PackStripPaths", "").trim();
+
+    static List<String> stripPathsFor(String id) {
+        List<String> out = new ArrayList<>();
+        String s = id.toLowerCase(Locale.ROOT);
+        for (String rule : STRIP_PATHS_RAW.split(",")) {
+            rule = rule.trim();
+            int c = rule.indexOf(':');
+            if (c <= 0 || c == rule.length() - 1) continue;
+            String pre = rule.substring(0, c).trim().toLowerCase(Locale.ROOT);
+            if (pre.equals("*") || s.startsWith(pre)) out.add(rule.substring(c + 1).trim().replaceFirst("^/+", ""));
+        }
+        return out;
+    }
+
     static boolean stripUi(String id) {
         if (STRIP_UI_RAW.isEmpty() || STRIP_UI_RAW.equals("none") || STRIP_UI_RAW.equals("false")) return false;
         if (STRIP_UI_RAW.equals("all")) return true;
@@ -84,9 +103,9 @@ public final class NeteasePackAdapter {
         PackCodec codec = holder.codec();
         String key;
         try {
-            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW;
+            key = holder.uuid() + "_" + holder.version() + "_" + HexFormat.of().formatHex(codec.sha256()) + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW + "_p" + STRIP_PATHS_RAW;
         } catch (Throwable t) {
-            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW;
+            key = holder.uuid() + "_" + holder.version() + "_" + Arrays.toString(client) + "_b" + BUMP + "_u" + STRIP_UI_RAW + "_p" + STRIP_PATHS_RAW;
         }
         Patched cached = CACHE.get(key);
         if (cached != null) return cached;
@@ -159,6 +178,33 @@ public final class NeteasePackAdapter {
                     NeteaseExtension.LOG.info("[GeyserNetease] 资源包适配 " + id + ": 去掉 " + ui.size() + " 个 ui/ 界面文件（网易 HUD 与原版不同，PackStripUi）");
                 } else {
                     NeteaseExtension.LOG.info("[GeyserNetease] 资源包 " + id + " 含 " + ui.size() + " 个 ui/ 界面文件；若网易端计分板/Boss 栏异常，可加入 -DGeyserNetease.PackStripUi");
+                }
+            }
+        }
+
+        // 0b) HUD texture overrides (boss bar, scoreboard, hotbar...) are logged so a pack that hides them is easy to spot
+        {
+            List<String> hud = new ArrayList<>();
+            for (String n : files.keySet()) {
+                if (files.get(n) == null || !n.startsWith(root + "textures/ui/")) continue;
+                String low = n.toLowerCase(Locale.ROOT);
+                if (low.contains("boss") || low.contains("progress_bar") || low.contains("scoreboard") || low.contains("sidebar")) hud.add(n.substring(root.length()));
+            }
+            if (!hud.isEmpty()) {
+                NeteaseExtension.LOG.info("[GeyserNetease] 资源包 " + id + " 覆盖了 HUD 贴图: " + String.join(", ", hud.subList(0, Math.min(12, hud.size())))
+                        + (hud.size() > 12 ? " …共 " + hud.size() + " 个" : "") + "（可用 -DGeyserNetease.PackStripPaths=" + id.substring(0, 8) + ":textures/ui/ 去掉）");
+            }
+            List<String> strip = stripPathsFor(id);
+            if (!strip.isEmpty()) {
+                int removed = 0;
+                for (Iterator<String> it = files.keySet().iterator(); it.hasNext(); ) {
+                    String n = it.next();
+                    String rel = n.startsWith(root) ? n.substring(root.length()) : n;
+                    for (String pfx : strip) if (!pfx.isEmpty() && rel.startsWith(pfx)) { it.remove(); removed++; break; }
+                }
+                if (removed > 0) {
+                    changed = true;
+                    NeteaseExtension.LOG.info("[GeyserNetease] 资源包适配 " + id + ": 按 PackStripPaths 去掉 " + removed + " 个文件 " + strip);
                 }
             }
         }

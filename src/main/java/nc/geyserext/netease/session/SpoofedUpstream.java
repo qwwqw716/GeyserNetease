@@ -77,6 +77,7 @@ public class SpoofedUpstream extends UpstreamSession {
         if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
+        record(p);
         real.sendPacket(rewrite(p));
         hook(p, false);
     }
@@ -85,6 +86,7 @@ public class SpoofedUpstream extends UpstreamSession {
         if (itemEntityFilter(p)) return;
         if (dropGeyserUiText(p)) return;
         stripGeyserCommands(p);
+        record(p);
         real.sendPacketImmediately(rewrite(p));
         hook(p, true);
     }
@@ -364,6 +366,58 @@ public class SpoofedUpstream extends UpstreamSession {
             NeteaseExtension.LOG.warning("[GeyserNetease] 掉落物日志失败: " + t);
         }
         return false;
+    }
+
+    /**
+     * r17: keep the last outgoing packets (consecutive packets of one type folded into one line) and print them
+     * when the client drops, to find what the NetEase client crashed on. -DGeyserNetease.DumpOnDisconnect=N
+     * (lines kept, default 60, 0 = off).
+     */
+    private static final int DUMP_LINES = Integer.getInteger("GeyserNetease.DumpOnDisconnect", 60);
+    private final ArrayDeque<String[]> recent = new ArrayDeque<>();
+    private int recentRepeat;
+
+    private static String detail(BedrockPacket p) {
+        try {
+            if (p instanceof AddItemEntityPacket a) return "#" + a.getRuntimeEntityId() + " " + (a.getItemInHand() == null || a.getItemInHand().getDefinition() == null ? "?" : a.getItemInHand().getDefinition().getIdentifier());
+            if (p instanceof AddEntityPacket a) return "#" + a.getRuntimeEntityId() + " " + a.getIdentifier();
+            if (p instanceof RemoveEntityPacket r) return "#" + r.getUniqueEntityId();
+            if (p instanceof TakeItemEntityPacket t) return "item#" + t.getItemRuntimeEntityId();
+            if (p instanceof SetEntityDataPacket d) return "#" + d.getRuntimeEntityId() + " " + d.getMetadata().keySet();
+            if (p instanceof InventorySlotPacket i) return "c" + i.getContainerId() + " s" + i.getSlot() + " " + (i.getItem() == null || i.getItem().getDefinition() == null ? "?" : i.getItem().getDefinition().getIdentifier() + "x" + i.getItem().getCount());
+            if (p instanceof LevelEventPacket l) return String.valueOf(l.getType()) + " " + l.getData();
+            if (p instanceof LevelSoundEventPacket l) return l.getSound() + " " + l.getExtraData();
+            if (p instanceof EntityEventPacket e) return "#" + e.getRuntimeEntityId() + " " + e.getType();
+            if (p instanceof UpdateBlockPacket u) return u.getBlockPosition() + " " + (u.getDefinition() == null ? "?" : u.getDefinition().getRuntimeId());
+            if (p instanceof TextPacket t) return String.valueOf(t.getType());
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
+    private synchronized void record(BedrockPacket p) {
+        if (DUMP_LINES <= 0) return;
+        String name = p.getClass().getSimpleName();
+        String d = detail(p);
+        String[] last = recent.peekLast();
+        if (last != null && last[1].equals(name) && d.isEmpty() && last[2].isEmpty()) {
+            last[3] = String.valueOf(Integer.parseInt(last[3]) + 1);
+            return;
+        }
+        recent.addLast(new String[]{String.valueOf(System.currentTimeMillis()), name, d, "1"});
+        while (recent.size() > DUMP_LINES) recent.removeFirst();
+    }
+
+    public synchronized void dumpRecent(CharSequence reason) {
+        if (DUMP_LINES <= 0 || recent.isEmpty()) return;
+        long end = System.currentTimeMillis();
+        StringBuilder sb = new StringBuilder("[GeyserNetease] 客户端断开（" + reason + "），断开前最后发出的包（毫秒为距断开时间）：");
+        for (String[] r : recent) {
+            sb.append("\n  -").append(end - Long.parseLong(r[0])).append("ms ").append(r[1]);
+            if (!r[2].isEmpty()) sb.append(' ').append(r[2]);
+            if (!"1".equals(r[3])) sb.append(" x").append(r[3]);
+        }
+        NeteaseExtension.LOG.info(sb.toString());
+        recent.clear();
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

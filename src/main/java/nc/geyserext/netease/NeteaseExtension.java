@@ -15,13 +15,14 @@ import org.geysermc.geyser.api.extension.*;
 public class NeteaseExtension implements Extension {
 
     /** 构建标识：用于在服务器日志中确认运行的是哪个版本。 */
-    public static final String BUILD_TAG = "geyser2.12.1-r12-20261218";
+    public static final String BUILD_TAG = "geyser2.12.1-r27-20261220";
 
     /** 诊断日志开关：-DGeyserNetease.Debug=true 打开（默认关闭）。 */
     public static final boolean DEBUG =
         Boolean.parseBoolean(System.getProperty("GeyserNetease.Debug", "false"));
 
     public static ExtensionLogger LOG;
+    public static volatile java.nio.file.Path DATA_DIR;
     public static NeteaseConfig CONFIG;
 
     /** 诊断日志：仅在 DEBUG 打开时输出。 */
@@ -46,6 +47,7 @@ public class NeteaseExtension implements Extension {
             LOG.error("NetEase Extension: config.yml could not be loaded; not starting the NetEase listener.");
             return;
         }
+        try { DATA_DIR = dataFolder(); } catch (Throwable ignored) { }
         applyOptions();
         try {
             NeteaseRakListener.start(CONFIG);

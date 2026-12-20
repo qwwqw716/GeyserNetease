@@ -137,6 +137,32 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
     private final java.util.List<String> forcedPackIds = new java.util.ArrayList<>();
     private boolean forceStarted = false;
     private volatile boolean stackSent = false;
+    private boolean trustedCache = false;
+
+    private String cachePlayerKey() {
+        var a = session.getAuthData();
+        if (a == null) return "?";
+        String x = a.xuid();
+        return (x != null && !x.isEmpty() && !"0".equals(x)) ? "x" + x : "n" + a.name();
+    }
+
+    /** One key per forced pack: id_version plus the sha256 of the bytes we serve, so any content change re-downloads. */
+    private java.util.List<String> cacheKeys() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String id : forcedPackIds) {
+            String sha = "";
+            try {
+                var p = patchedPacks.get(java.util.UUID.fromString(id.split("_")[0]));
+                if (p != null) sha = java.util.HexFormat.of().formatHex(p.sha256()).substring(0, 16);
+                else {
+                    var h = this.resourcePackLoadEvent.getPacks().get(java.util.UUID.fromString(id.split("_")[0]));
+                    if (h != null) sha = java.util.HexFormat.of().formatHex(h.codec().sha256()).substring(0, 16);
+                }
+            } catch (Throwable ignored) { }
+            out.add(id + "_" + sha);
+        }
+        return out;
+    }
 
     @Override
     protected nc.geyserext.netease.pack.NeteasePackAdapter.Patched patchedPack(java.util.UUID packId) {
@@ -410,6 +436,16 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         NeteaseExtension.LOG.info("[GeyserNetease] 客户端资源包回应: " + packet.getStatus() + " " + packet.getPackIds());
 
         if (PACK_FORCE && !forceStarted && !forcedPackIds.isEmpty()
+                && packet.getStatus() != ResourcePackClientResponsePacket.Status.SEND_PACKS
+                && nc.geyserext.netease.pack.PackCacheStore.ENABLED
+                && nc.geyserext.netease.pack.PackCacheStore.hasAll(cachePlayerKey(), cacheKeys())) {
+            forceStarted = true;
+            trustedCache = true;
+            NeteaseExtension.LOG.info("[GeyserNetease] PackTrustCache: " + session.getAuthData().name() + " 之前已完整下载过这些包，跳过推送，直接发资源包栈");
+            sendPackStack();
+            return PacketSignal.HANDLED;
+        }
+        if (PACK_FORCE && !forceStarted && !forcedPackIds.isEmpty()
                 && packet.getStatus() != ResourcePackClientResponsePacket.Status.SEND_PACKS) {
             forceStarted = true;
             NeteaseExtension.LOG.info("[GeyserNetease] 改写为 SEND_PACKS，主动推送: " + forcedPackIds);
@@ -421,6 +457,9 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         switch (packet.getStatus()) {
             case COMPLETED -> {
                 finishedResourcePackSending = true;
+                if (forceStarted && !trustedCache) {
+                    try { nc.geyserext.netease.pack.PackCacheStore.record(cachePlayerKey(), cacheKeys()); } catch (Throwable ignored) { }
+                }
                 if (geyser.config().java().authType() != AuthType.ONLINE) {
                     session.authenticate(session.getAuthData().name());
                 } else if (!couldLoginUserByName(session.getAuthData().name())) {
@@ -449,6 +488,11 @@ public class NetEaseUpstreamHandler extends UpstreamHandlerBase {
         // the client may still be receiving/importing the packs (NetEase relays through its room servers);
         // a stack that arrives too early makes it fail with "资源包加载失败"
         long delayMs = Long.getLong("GeyserNetease.PackStackDelayMs", -1L);
+        if (delayMs < 0 && !Boolean.parseBoolean(System.getProperty("GeyserNetease.PackStackWait", "false"))) {
+            NeteaseExtension.LOG.info("[GeyserNetease] 资源包已全部发完（共 " + total + " 字节），PackStackWait=false，立即发资源包栈");
+            sendPackStack();
+            return;
+        }
         if (delayMs < 0) {
             long kbps = Math.max(16L, Long.getLong("GeyserNetease.PackStackKBps", 256L));
             delayMs = 3000L + total / kbps; // bytes / (KB/s) ~= ms

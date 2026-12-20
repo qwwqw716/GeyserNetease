@@ -32,6 +32,8 @@ options:
   PackForce: true             # 强制推送资源包（本地联机房间客户端不会主动请求）
   PackForceEmptyInfo: true
   PackChunkDelayMs: 200       # 分块之间的间隔
+  PackStackWait: false        # false = 资源包发完立即发资源包栈；true = 按下面估算等待
+  PackTrustCache: false       # true = 之前完整下载过的玩家跳过推送（试验，网易缓存不一定可靠；删 pack-cache.txt 重置）
   PackStackKBps: 256          # 按包大小估算资源包栈的等待时间，越大等得越短
   PackStackMaxMs: 45000       # 资源包栈最长等待
   # PackStackDelayMs: -1      # 固定等待毫秒数，-1 = 按上面估算

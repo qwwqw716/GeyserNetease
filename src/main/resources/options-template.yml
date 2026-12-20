@@ -1,0 +1,45 @@
+
+# ===== 高级开关 / 调试 =====
+# 每一项等同于启动参数 -DGeyserNetease.<键>=<值>；两边都写时以启动参数为准。改完需重启代理。
+options:
+  # --- 连接 ---
+  # ServerAddress: "mc.example.com:19132"  # 网易玩家看到/跳转用的服务器地址（现在写在启动参数里也行）
+  # Port: 19133                        # 覆盖上面的 netease-port
+  # SpoofedProtocol: 0                 # 对 Geyser 报告的协议号，默认取 Geyser 支持的最旧版本
+
+  # --- 调试与诊断 ---
+  Debug: false                # 详细日志（同 debug-mode）
+  DumpOnDisconnect: 60        # 网易客户端断开时打印最后发出的 N 条包，0 = 关
+  DropTypes: []               # 屏蔽这些包类型（类名），用来二分定位崩溃，例 [LevelSoundEventPacket]
+  Sniff: false                # 嗅探 Java 侧包，仅诊断用，日志很多
+  MaxBatchBytes: 131072       # 单个批次最大未压缩字节，防止超大包让客户端崩
+
+  # --- 玩家 ---
+  NameMode: keep              # keep 保留网易昵称 / auto 只改不合法的 / uid 全部改成 前缀+uid
+  NamePrefix: NE_
+  Skin: auto                  # auto 皮肤不可用时换 Steve / steve 总是 Steve / keep 不处理
+  DedupSelfTab: true          # 去掉登录后 UUID 变化造成的 tab 重复自己
+  InitGravity: true           # 进服后通过网易通道发送原版重力
+
+  # --- 物品与方块 ---
+  ItemRemap: true             # 物品 ID 26.40 -> 1.21.130 改号
+  ItemOverrides: true         # 保留 Geyser 的物品定义覆盖（堆叠数等）
+  MissingItemFallback: similar  # 网易没有的物品：similar 用最接近的 / paper 一律纸
+  MissingItemLabel: true      # 替代物品显示真实名字和说明
+  CustomAppearance: true      # 网易自定义方块外观
+
+  # --- 资源包 ---
+  PackForce: true             # 强制推送资源包（本地联机房间客户端不会主动请求）
+  PackForceEmptyInfo: true
+  PackChunkDelayMs: 200       # 分块之间的间隔
+  PackStackKBps: 256          # 按包大小估算资源包栈的等待时间，越大等得越短
+  PackStackMaxMs: 45000       # 资源包栈最长等待
+  # PackStackDelayMs: -1      # 固定等待毫秒数，-1 = 按上面估算
+  PackBump: 1                 # 抬高补丁版本号，逼客户端重新下载
+  PackSkip: []                # 不发送这些包（UUID 前缀）
+  PackMaxPath: 64             # 路径超过这个长度就缩短
+  PackStripUi: "2254393d"     # 去掉这些包里的 ui/（UUID 前缀，或 all / none）
+  PackStripPaths: ""          # uuid前缀:路径前缀，网易专用删文件
+  # PackPatch: true           # false = 原样发包
+  # PackCdn: keep             # keep = 保留 CDN 链接
+  # TextExtraField: message   # 聊天包额外字段写原文（仅排查聊天不显示时用）

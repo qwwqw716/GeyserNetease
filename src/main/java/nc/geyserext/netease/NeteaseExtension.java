@@ -26,12 +26,12 @@ public class NeteaseExtension implements Extension {
 
     /** 诊断日志：仅在 DEBUG 打开时输出。 */
     public static void debug(String message) {
-        if (DEBUG && LOG != null) LOG.info(message);
+        if (debugEnabled() && LOG != null) LOG.info(message);
     }
 
     /** debug 是否生效：系统属性 -DGeyserNetease.Debug=true 或配置文件 debug-mode: true。 */
     public static boolean debugEnabled() {
-        return DEBUG || (CONFIG != null && CONFIG.debugMode());
+        return DEBUG || Boolean.getBoolean("GeyserNetease.Debug") || (CONFIG != null && CONFIG.debugMode());
     }
 
     @Subscribe
@@ -67,6 +67,15 @@ public class NeteaseExtension implements Extension {
             java.io.File f = dataFolder().resolve("config.yml").toFile();
             com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper(
                     new com.fasterxml.jackson.dataformat.yaml.YAMLFactory()).readTree(f);
+            if (root == null || !root.has("options")) {
+                try (java.io.InputStream in = NeteaseExtension.class.getClassLoader().getResourceAsStream("options-template.yml")) {
+                    if (in != null) {
+                        java.nio.file.Files.write(f.toPath(), in.readAllBytes(), java.nio.file.StandardOpenOption.APPEND);
+                        LOG.info("[GeyserNetease] 已在 config.yml 末尾追加 options 模板（值均为默认）");
+                        root = new com.fasterxml.jackson.databind.ObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory()).readTree(f);
+                    }
+                }
+            }
             com.fasterxml.jackson.databind.JsonNode opts = root == null ? null : root.get("options");
             if (opts == null || !opts.isObject()) return;
             java.util.List<String> applied = new java.util.ArrayList<>();

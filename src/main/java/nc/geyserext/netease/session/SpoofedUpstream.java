@@ -380,6 +380,7 @@ public class SpoofedUpstream extends UpstreamSession {
     private static final long KEEP_MS = 40_000L;
     private static final int KEEP_MAX = 6000;
     private volatile long lastInbound;
+    private static final Set<String> MOVE_NOISE = Set.of("MoveEntityDeltaPacket", "SetEntityMotionPacket", "MoveEntityAbsolutePacket");
 
     public void noteInbound() { lastInbound = System.currentTimeMillis(); }
 
@@ -406,9 +407,20 @@ public class SpoofedUpstream extends UpstreamSession {
         String head;
         if (li > 0 && end - li > 2000) {
             long from = li - 3000, to = li + 1000;
-            for (String[] r : recent) { long t = Long.parseLong(r[0]); if (t >= from && t <= to) sel.add(r); }
-            head = "[GeyserNetease] 客户端断开（" + reason + "）。客户端在断开前 " + (end - li) + "ms 就不再发包（推断此时已崩溃），以下是那之前 3 秒到之后 1 秒发出的包（毫秒为相对客户端最后一次发包的时间）：";
-            while (sel.size() > 300) sel.remove(0);
+            int moves = 0;
+            for (String[] r : recent) {
+                long t = Long.parseLong(r[0]);
+                if (t < from || t > to) continue;
+                if (r[2].isEmpty() && MOVE_NOISE.contains(r[1])) { moves += Integer.parseInt(r[3]); continue; }
+                sel.add(r);
+            }
+            // r28: keep the lines closest to the moment the client went silent (the old cap cut the start)
+            if (sel.size() > 400) {
+                sel.sort(java.util.Comparator.comparingLong(r -> Math.abs(Long.parseLong(r[0]) - li)));
+                sel = new java.util.ArrayList<>(sel.subList(0, 400));
+                sel.sort(java.util.Comparator.comparingLong(r -> Long.parseLong(r[0])));
+            }
+            head = "[GeyserNetease] 客户端断开（" + reason + "）。客户端在断开前 " + (end - li) + "ms 就不再发包（推断此时已崩溃），以下是那之前 3 秒到之后 1 秒发出的包（毫秒为相对客户端最后一次发包的时间；省略了 " + moves + " 个实体移动包）：";
             StringBuilder sb = new StringBuilder(head);
             for (String[] r : sel) appendLine(sb, Long.parseLong(r[0]) - li, r);
             NeteaseExtension.LOG.info(sb.toString());

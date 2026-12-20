@@ -17,3 +17,11 @@ debug-mode: false
 # Can be overridden with -DGeyserNetease.Port=<port>.
 netease-address: "0.0.0.0"
 netease-port: 19133
+
+# Advanced switches. Each key here works the same as -DGeyserNetease.<Key>=<value> on the command line;
+# a value given on the command line wins. Lists may be written as YAML lists. Examples:
+# options:
+#   DumpOnDisconnect: 60
+#   DropTypes: [LevelSoundEventPacket, LevelEventPacket]
+#   PackStackKBps: 512
+options: {}

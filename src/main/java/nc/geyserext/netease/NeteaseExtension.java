@@ -46,6 +46,7 @@ public class NeteaseExtension implements Extension {
             LOG.error("NetEase Extension: config.yml could not be loaded; not starting the NetEase listener.");
             return;
         }
+        applyOptions();
         try {
             NeteaseRakListener.start(CONFIG);
             LOG.info("NetEase Extension initialized — RakNet v8 clients supported.");
@@ -55,5 +56,39 @@ public class NeteaseExtension implements Extension {
     @Subscribe
     public void onShutdown(GeyserShutdownEvent event) {
         NeteaseRakListener.stop();
+    }
+
+    /**
+     * r22: config.yml "options:" map. Each key K is applied as -DGeyserNetease.K unless that system property
+     * was already given on the command line (command line wins). Example: options: { DropTypes: LevelSoundEventPacket }
+     */
+    private void applyOptions() {
+        try {
+            java.io.File f = dataFolder().resolve("config.yml").toFile();
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper(
+                    new com.fasterxml.jackson.dataformat.yaml.YAMLFactory()).readTree(f);
+            com.fasterxml.jackson.databind.JsonNode opts = root == null ? null : root.get("options");
+            if (opts == null || !opts.isObject()) return;
+            java.util.List<String> applied = new java.util.ArrayList<>();
+            java.util.Iterator<java.util.Map.Entry<String, com.fasterxml.jackson.databind.JsonNode>> it = opts.fields();
+            while (it.hasNext()) {
+                java.util.Map.Entry<String, com.fasterxml.jackson.databind.JsonNode> e = it.next();
+                String key = "GeyserNetease." + e.getKey();
+                com.fasterxml.jackson.databind.JsonNode v = e.getValue();
+                if (v == null || v.isNull()) continue;
+                String val;
+                if (v.isArray()) {
+                    StringBuilder sb = new StringBuilder();
+                    for (com.fasterxml.jackson.databind.JsonNode x : v) { if (sb.length() > 0) sb.append(','); sb.append(x.asText()); }
+                    val = sb.toString();
+                } else val = v.asText();
+                if (System.getProperty(key) != null) { applied.add(e.getKey() + "(启动参数优先，忽略)"); continue; }
+                System.setProperty(key, val);
+                applied.add(e.getKey() + "=" + val);
+            }
+            if (!applied.isEmpty()) LOG.info("[GeyserNetease] config.yml options: " + applied);
+        } catch (Throwable t) {
+            LOG.warning("[GeyserNetease] 读取 config.yml 的 options 失败：" + t);
+        }
     }
 }

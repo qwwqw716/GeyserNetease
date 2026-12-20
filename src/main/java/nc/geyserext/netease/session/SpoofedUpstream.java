@@ -88,9 +88,12 @@ public class SpoofedUpstream extends UpstreamSession {
         if (dropGeyserUiText(p)) return;
         if (dedupSelfTab(p)) return;
         if (dropByType(p)) return;
+        if (filterUnlockedRecipes(p)) return;
         stripGeyserCommands(p);
         record(p);
-        real.sendPacket(rewrite(p));
+        BedrockPacket out = rewrite(p);
+        noteCraftingData(out);
+        real.sendPacket(out);
         hook(p, false);
     }
     @Override public void sendPacketImmediately(BedrockPacket p) {
@@ -98,9 +101,12 @@ public class SpoofedUpstream extends UpstreamSession {
         if (dropGeyserUiText(p)) return;
         if (dedupSelfTab(p)) return;
         if (dropByType(p)) return;
+        if (filterUnlockedRecipes(p)) return;
         stripGeyserCommands(p);
         record(p);
-        real.sendPacketImmediately(rewrite(p));
+        BedrockPacket out = rewrite(p);
+        noteCraftingData(out);
+        real.sendPacketImmediately(out);
         hook(p, true);
     }
 
@@ -443,6 +449,44 @@ public class SpoofedUpstream extends UpstreamSession {
         if (!DROP_TYPES.contains(n)) return false;
         if (DROP_LOGGED.add(n)) NeteaseExtension.LOG.info("[GeyserNetease] DropTypes 屏蔽了 " + n + "（仅首次记录）");
         return true;
+    }
+
+    /**
+     * r26: we strip recipes that use items the 1.21.130 client lacks from CraftingDataPacket, but Geyser still
+     * names them in UnlockedRecipesPacket (sent e.g. when picking up an item). The client looks each name up with
+     * map::at, and an unknown one aborts it with std::out_of_range ("map::at: key not found") on the main thread.
+     * Keep the set of recipe ids the client really received and drop the others from UnlockedRecipesPacket.
+     */
+    private final Set<String> sentRecipeIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile boolean sawCraftingData;
+    private static final boolean FILTER_UNLOCKED = !"false".equalsIgnoreCase(System.getProperty("GeyserNetease.FilterUnlockedRecipes", "true"));
+    private static final Set<String> UNLOCK_LOGGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private void noteCraftingData(BedrockPacket p) {
+        if (!(p instanceof CraftingDataPacket cdp)) return;
+        if (cdp.isCleanRecipes()) sentRecipeIds.clear();
+        for (var r : cdp.getCraftingData()) {
+            if (r instanceof org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.IdentifiableRecipeData id && id.getId() != null) {
+                sentRecipeIds.add(id.getId());
+            }
+        }
+        sawCraftingData = true;
+    }
+
+    private boolean filterUnlockedRecipes(BedrockPacket p) {
+        if (!FILTER_UNLOCKED || !sawCraftingData) return false;
+        if (!(p instanceof org.cloudburstmc.protocol.bedrock.packet.UnlockedRecipesPacket u)) return false;
+        java.util.List<String> bad = new ArrayList<>();
+        u.getUnlockedRecipes().removeIf(n -> { if (sentRecipeIds.contains(n)) return false; bad.add(n); return true; });
+        if (!bad.isEmpty()) {
+            java.util.List<String> fresh = new ArrayList<>();
+            for (String b : bad) if (UNLOCK_LOGGED.add(b)) fresh.add(b);
+            if (!fresh.isEmpty()) {
+                NeteaseExtension.LOG.info("[GeyserNetease] UnlockedRecipes 去掉 " + fresh.size() + " 个客户端没有的配方（防 map::at 崩溃）："
+                    + (fresh.size() > 20 ? fresh.subList(0, 20) + " ..." : fresh));
+            }
+        }
+        return u.getUnlockedRecipes().isEmpty();
     }
 
     private BlockDefinition wrapDef(BlockDefinition def) {

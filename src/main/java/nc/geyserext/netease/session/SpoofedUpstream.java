@@ -366,32 +366,61 @@ public class SpoofedUpstream extends UpstreamSession {
         return "";
     }
 
+    /**
+     * r25: the gateway only notices a crashed NetEase client ~10 s later, so "the last N packets before disconnect"
+     * misses the crash. Keep ~40 s of outgoing packets with timestamps, remember when the client last sent us
+     * anything, and on disconnect print what we sent in the 3 s before the client went silent.
+     */
+    private static final long KEEP_MS = 40_000L;
+    private static final int KEEP_MAX = 6000;
+    private volatile long lastInbound;
+
+    public void noteInbound() { lastInbound = System.currentTimeMillis(); }
+
     private synchronized void record(BedrockPacket p) {
         if (DUMP_LINES <= 0) return;
+        long now = System.currentTimeMillis();
         String name = p.getClass().getSimpleName();
         String d = detail(p);
         String[] last = recent.peekLast();
-        if (last != null && last[1].equals(name) && d.isEmpty() && last[2].isEmpty()) {
+        if (last != null && last[1].equals(name) && d.isEmpty() && last[2].isEmpty() && now - Long.parseLong(last[4]) < 100) {
             last[3] = String.valueOf(Integer.parseInt(last[3]) + 1);
+            last[4] = String.valueOf(now);
             return;
         }
-        recent.addLast(new String[]{String.valueOf(System.currentTimeMillis()), name, d, "1"});
-        while (recent.size() > DUMP_LINES) recent.removeFirst();
+        recent.addLast(new String[]{String.valueOf(now), name, d, "1", String.valueOf(now)});
+        while (recent.size() > KEEP_MAX || (!recent.isEmpty() && now - Long.parseLong(recent.peekFirst()[0]) > KEEP_MS)) recent.removeFirst();
     }
 
     public synchronized void dumpRecent(CharSequence reason) {
         if (DUMP_LINES <= 0 || recent.isEmpty()) return;
         long end = System.currentTimeMillis();
-        StringBuilder sb = new StringBuilder("[GeyserNetease] 客户端断开（" + reason + "），断开前最后发出的包（毫秒为距断开时间）：");
-        for (String[] r : recent) {
-            sb.append("\n  -").append(end - Long.parseLong(r[0])).append("ms ").append(r[1]);
-            if (!r[2].isEmpty()) sb.append(' ').append(r[2]);
-            if (!"1".equals(r[3])) sb.append(" x").append(r[3]);
+        long li = lastInbound;
+        java.util.List<String[]> sel = new java.util.ArrayList<>();
+        String head;
+        if (li > 0 && end - li > 2000) {
+            long from = li - 3000, to = li + 1000;
+            for (String[] r : recent) { long t = Long.parseLong(r[0]); if (t >= from && t <= to) sel.add(r); }
+            head = "[GeyserNetease] 客户端断开（" + reason + "）。客户端在断开前 " + (end - li) + "ms 就不再发包（推断此时已崩溃），以下是那之前 3 秒到之后 1 秒发出的包（毫秒为相对客户端最后一次发包的时间）：";
+            while (sel.size() > 300) sel.remove(0);
+            StringBuilder sb = new StringBuilder(head);
+            for (String[] r : sel) appendLine(sb, Long.parseLong(r[0]) - li, r);
+            NeteaseExtension.LOG.info(sb.toString());
+        } else {
+            for (String[] r : recent) sel.add(r);
+            while (sel.size() > DUMP_LINES) sel.remove(0);
+            StringBuilder sb = new StringBuilder("[GeyserNetease] 客户端断开（" + reason + "），断开前最后发出的包（毫秒为相对断开的时间）：");
+            for (String[] r : sel) appendLine(sb, Long.parseLong(r[0]) - end, r);
+            NeteaseExtension.LOG.info(sb.toString());
         }
-        NeteaseExtension.LOG.info(sb.toString());
         recent.clear();
     }
 
+    private static void appendLine(StringBuilder sb, long rel, String[] r) {
+        sb.append("\n  ").append(rel >= 0 ? "+" : "").append(rel).append("ms ").append(r[1]);
+        if (!r[2].isEmpty()) sb.append(' ').append(r[2]);
+        if (!"1".equals(r[3])) sb.append(" x").append(r[3]);
+    }
 
     /**
      * r22: suppress chosen outgoing packet types for NetEase clients, to bisect client crashes by type.

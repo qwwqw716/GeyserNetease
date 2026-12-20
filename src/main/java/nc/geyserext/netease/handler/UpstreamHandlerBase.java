@@ -130,6 +130,14 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
     }
 
     @Override
+    public org.cloudburstmc.protocol.common.PacketSignal handlePacket(org.cloudburstmc.protocol.bedrock.packet.BedrockPacket packet) {
+        try {
+            if (this.session.getUpstream() instanceof nc.geyserext.netease.session.SpoofedUpstream su) su.noteInbound();
+        } catch (Throwable ignored) { }
+        return super.handlePacket(packet);
+    }
+
+    @Override
     public void onDisconnect(CharSequence reason) {
         try {
             if (this.session.getUpstream() instanceof nc.geyserext.netease.session.SpoofedUpstream su) su.dumpRecent(reason);

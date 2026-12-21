@@ -80,6 +80,9 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
      * (netease.resource-pack-chunk-send-delay-ms, default 200, "set 0 or less to disable"); same default here,
      * override with -DGeyserNetease.PackChunkDelayMs=&lt;ms&gt; (0 sends the next chunk right away).
      */
+    /** r29: bytes per resource pack chunk (Geyser default 102400); -DGeyserNetease.PackChunkSize, clamped 16 KiB..1 MiB. */
+    protected static final int PACK_CHUNK_SIZE = Math.max(16 * 1024, Math.min(1024 * 1024,
+        Integer.getInteger("GeyserNetease.PackChunkSize", 102400)));
     private static final int PACKET_SEND_DELAY = Math.max(0, Integer.getInteger("GeyserNetease.PackChunkDelayMs", 200));
     private final Queue<ResourcePackChunkRequestPacket> chunkRequestQueue = new ConcurrentLinkedQueue<>();
     private boolean currentlySendingChunks = false;
@@ -390,7 +393,7 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         }
 
         int chunkIndex = packet.getChunkIndex();
-        long offsetLong = (long) chunkIndex * GeyserResourcePack.CHUNK_SIZE;
+        long offsetLong = (long) chunkIndex * PACK_CHUNK_SIZE;
         // chunkIndex 完全由客户端控制：负值或越界会让 channel.position 抛异常并中断连接处理，
         // 属恶意构造，按资源包错误直接断开。
         long packSize = patched != null ? patched.data().length : codec.size();
@@ -410,7 +413,7 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
 
         int offset = (int) offsetLong;
         long remainingSize = packSize - offset;
-        byte[] packData = new byte[(int) MathUtils.constrain(remainingSize, 0, GeyserResourcePack.CHUNK_SIZE)];
+        byte[] packData = new byte[(int) MathUtils.constrain(remainingSize, 0, PACK_CHUNK_SIZE)];
 
         if (patched != null) {
             System.arraycopy(patched.data(), offset, packData, 0, packData.length);
@@ -427,9 +430,9 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         session.sendUpstreamPacketImmediately(data);
         session.scheduleInEventLoop(this::processNextChunk, PACKET_SEND_DELAY, TimeUnit.MILLISECONDS);
 
-        if (remainingSize <= GeyserResourcePack.CHUNK_SIZE && !packsToSend.isEmpty()) {
+        if (remainingSize <= PACK_CHUNK_SIZE && !packsToSend.isEmpty()) {
             sendPackDataInfo(packsToSend.pop());
-        } else if (remainingSize <= GeyserResourcePack.CHUNK_SIZE) {
+        } else if (remainingSize <= PACK_CHUNK_SIZE) {
             onLastPackChunkSent();
         }
     }
@@ -479,10 +482,10 @@ public class UpstreamHandlerBase extends LoggingPacketHandler {
         data.setPackId(header.uuid());
         nc.geyserext.netease.pack.NeteasePackAdapter.Patched patched = patchedPack(header.uuid());
         long size = patched != null ? patched.data().length : codec.size();
-        int chunkCount = (int) Math.ceil(size / (double) GeyserResourcePack.CHUNK_SIZE);
+        int chunkCount = (int) Math.ceil(size / (double) PACK_CHUNK_SIZE);
         data.setChunkCount(chunkCount);
         data.setCompressedPackSize(size);
-        data.setMaxChunkSize(GeyserResourcePack.CHUNK_SIZE);
+        data.setMaxChunkSize(PACK_CHUNK_SIZE);
         data.setHash(patched != null ? patched.sha256() : codec.sha256());
         data.setPackVersion(packID[1]);
         data.setPremium(false);

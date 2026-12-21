@@ -52,6 +52,7 @@ options:
   PackForce: true             # 强制推送资源包（本地联机房间客户端不会主动请求）
   PackForceEmptyInfo: true
   PackChunkDelayMs: 200       # 分块之间的间隔
+  PackChunkSize: 102400       # 每块字节数（16K~1M）
   PackStackKBps: 256          # 按包大小估算资源包栈的等待时间，越大等得越短
   PackStackMaxMs: 45000       # 资源包栈最长等待
   # PackStackDelayMs: -1      # 固定等待毫秒数，-1 = 按上面估算
